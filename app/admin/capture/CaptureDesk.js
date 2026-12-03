@@ -64,6 +64,10 @@ export default function CaptureDesk(){
   configuringRemote.current=false
   setLearning(false)
  }
+ useEffect(()=>{
+  const timer=setInterval(()=>{if(!document.hidden)refresh()},15000)
+  return ()=>clearInterval(timer)
+ },[])
  const voice=useVoiceNotes(session?.id,setError)
  async function save(s){await localPut('active',s);current.current=s;setSession(s)}
  async function refresh(){try{const r=await fetch('/api/admin/capture',{cache:'no-store'});if(r.ok)setHistory((await r.json()).sessions)}catch{}}
@@ -367,5 +371,24 @@ export default function CaptureDesk(){
   </article>)}</div>
  </details>}</>}
  {error&&<div role="alert" className={styles.error}>{error}</div>}
- <section className={styles.history}><h2>Recent sessions</h2>{!history.length?<p>Your received sessions will appear here.</p>:history.map(s=><div key={s.id}><strong>{s.name}</strong><span>{s.status==='ready'?`${s.cards.length} cards · Ready for intake`:`${s.received} images received · Not finished`}</span><small>{new Date(Number(s.created_at)).toLocaleString()}</small>{s.intake?.map(r=><small key={r.card_id}>{r.status==='linked_existing'?'Linked to existing card '+r.copy_id:r.status==='imported'?'Inventoried as '+r.copy_id:r.status==='staged'?'Awaiting processing worker':'Needs attention'} · {r.message}</small>)}</div>)}</section></section>
+ <section className={styles.history}>
+  <h2>Recent batches</h2>
+  {!history.length&&<p>Your received sessions will appear here.</p>}
+  {history.map(batch=>{
+   const receipts=batch.intake||[]
+   const ready=receipts.filter(item=>['imported','linked_existing'].includes(item.status))
+   const blocked=receipts.filter(item=>item.status==='blocked')
+   const staged=receipts.filter(item=>item.status==='staged')
+   const query=encodeURIComponent(batch.name)
+   return <div key={batch.id}>
+    <strong>{batch.name}</strong>
+    <span>{batch.status==='ready'?`${batch.cards.length} cards`:`${batch.received} images received · Not finished`}</span>
+    {batch.status==='ready'&&<span>{ready.length} processed · {blocked.length} need attention · {staged.length} processing</span>}
+    {(ready.length>0||blocked.length>0)&&<a href={'/admin/inventory?q='+query}>Review cards and flags</a>}
+    {ready.length>0&&<a href={'/admin/list?q='+query}>Review single-card prices</a>}
+    <small>{new Date(Number(batch.created_at)).toLocaleString()}</small>
+    {blocked.map(item=><small key={item.card_id}>{item.message}</small>)}
+   </div>
+  })}
+ </section></section>
 }
