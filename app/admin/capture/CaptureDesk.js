@@ -7,16 +7,68 @@ import styles from './capture.module.css'
 const uuid=()=>crypto.randomUUID()
 async function api(action,data){const r=await fetch('/api/admin/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...data}),signal:AbortSignal.timeout(60000)});let b;try{b=await r.json()}catch{throw Error('Upload interrupted. Retry when connected.')}if(!r.ok)throw Error(r.status===401?'Your login expired. Sign in again, then return here to resume.':b.error||'Upload failed.');return b}
 function base64(bytes){let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s)}
-function Photo({asset,label}){const [src,setSrc]=useState('');useEffect(()=>{let active=true,url; if(!asset){setSrc('');return}localGet('asset:'+asset.id).then(a=>{if(!active)return;if(a?.blob){url=URL.createObjectURL(a.blob);setSrc(url)}else if(asset.received)setSrc('/api/admin/capture/image?id='+asset.id)});return()=>{active=false;if(url)URL.revokeObjectURL(url)}},[asset?.id]);return <div className={styles.photo}>{src?<img src={src} alt={label}/>:<span>{label}</span>}<small>{asset?(asset.received?'Received ✓':'Saved on iPad · pending'): 'Not captured'}</small></div>}
+const SIDES = ['front', 'back']
+
+function Photo({asset, label}) {
+ const [preview, setPreview] = useState(null)
+ const id = asset?.id
+ const received = asset?.received
+ useEffect(() => {
+  if (!id) return
+  let active = true, url
+  const useReceived = () => {
+   if (active && received) setPreview({id, src:'/api/admin/capture/image?id='+id})
+  }
+  localGet('asset:'+id).then(local => {
+   if (!active) return
+   if (!local?.blob) return useReceived()
+   url = URL.createObjectURL(local.blob)
+   setPreview({id, src:url})
+  }).catch(useReceived)
+  return () => {
+   active = false
+   if (url) URL.revokeObjectURL(url)
+  }
+ }, [id, received])
+ const src = id && preview?.id === id ? preview.src : null
+ return <div className={styles.photo}>
+  {src ? <img src={src} alt={label}/> : <span>{asset ? 'Preview' : 'Not captured'}</span>}
+  {asset && <small>{received ? 'Received ✓' : 'Saved on iPad'}</small>}
+ </div>
+}
+
+function CapturePair({card, number, activeSide, canRetake, onRetake}) {
+ return <div className={styles.pair}>
+  {SIDES.map(side => <div key={side} className={styles.sideSlot} data-active={activeSide === side}>
+   <div className={styles.sideLabel}>{side}{activeSide === side && <small>Next</small>}</div>
+   <Photo key={card?.[side]?.id || side} asset={card?.[side]} label={`Card ${number} ${side}`}/>
+   {onRetake && card?.[side] && <button disabled={!canRetake} onClick={() => onRetake(card.id, side)}>Retake {side}</button>}
+  </div>)}
+ </div>
+}
+
 export default function CaptureDesk(){
  const [session,setSession]=useState(null),[loaded,setLoaded]=useState(false),[name,setName]=useState(''),[hints,setHints]=useState(''),[error,setError]=useState(''),[progress,setProgress]=useState(''),[camera,setCamera]=useState(false),[resolution,setResolution]=useState(''),[busy,setBusy]=useState(false),[target,setTarget]=useState(null),[history,setHistory]=useState([])
  const current=useRef(null),video=useRef(null),stream=useRef(null),uploading=useRef(false),mutating=useRef(false)
- const picker=useRef(null)
+ const [reviewOpen,setReviewOpen]=useState(false)
+ const picker=useRef(null), shutter=useRef(null), remotePrompt=useRef(null)
+ const configuringRemote=useRef(false), lastRemotePress=useRef(-Infinity), cameraRequest=useRef(null)
+ const [remoteKey,setRemoteKey]=useState(''),[learning,setLearning]=useState(false)
+ useEffect(() => {
+  try { setRemoteKey(localStorage.getItem('eetee.capture.remoteKey') || '') } catch {}
+ }, [])
+ useEffect(() => {
+  if (learning) remotePrompt.current?.focus({preventScroll:true})
+ }, [learning])
+ function clearLearning() {
+  configuringRemote.current=false
+  setLearning(false)
+ }
  const voice=useVoiceNotes(session?.id,setError)
  async function save(s){await localPut('active',s);current.current=s;setSession(s)}
  async function refresh(){try{const r=await fetch('/api/admin/capture',{cache:'no-store'});if(r.ok)setHistory((await r.json()).sessions)}catch{}}
- const stop=()=>{stream.current?.getTracks().forEach(t=>t.stop());stream.current=null;setCamera(false)}
- useEffect(()=>{localGet('active').then(s=>{current.current=s||null;setSession(s||null);setLoaded(true)}).catch(()=>{setError('Local photo storage is unavailable. Use a regular Safari tab and allow website storage.');setLoaded(false)});refresh();return()=>{stream.current?.getTracks().forEach(t=>t.stop())}},[])
+ const stop=()=>{cameraRequest.current=null;stream.current?.getTracks().forEach(t=>t.stop());stream.current=null;clearLearning();setCamera(false)}
+ useEffect(()=>{localGet('active').then(s=>{current.current=s||null;setSession(s||null);setLoaded(true)}).catch(()=>{setError('Local photo storage is unavailable. Use a regular Safari tab and allow website storage.');setLoaded(false)});refresh();return()=>{cameraRequest.current=null;stream.current?.getTracks().forEach(t=>t.stop())}},[])
  useEffect(()=>{if(loaded&&session&&!session.finished)upload();const resume=()=>{if(!document.hidden)upload()};window.addEventListener('online',resume);document.addEventListener('visibilitychange',resume);const timer=setInterval(resume,15000);return()=>{window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume);clearInterval(timer)}},[loaded,session?.id])
  useEffect(()=>{const warn=e=>{if(current.current&&!current.current.finished){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[])
  async function start(){if(mutating.current)return;mutating.current=true;setBusy(true);setError('');try{await save({id:uuid(),name:name.trim()||'Cards · '+new Date().toLocaleDateString(),hints,cards:[],finished:false});navigator.storage?.persist?.().catch(()=>{});await upload()}catch(e){setError(e.message)}finally{mutating.current=false;setBusy(false)}}
@@ -73,9 +125,127 @@ export default function CaptureDesk(){
   } finally { mutating.current = false; setBusy(false) }
   upload()
  }
- async function openCamera(){setError('');try{if(!navigator.mediaDevices?.getUserMedia)throw Error('Camera requires Safari on a secure HTTPS page.');stop();const s=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:4096},height:{ideal:3072}}});stream.current=s;video.current.srcObject=s;await video.current.play();setCamera(true);const settings=s.getVideoTracks()[0].getSettings();setResolution(`${settings.width} × ${settings.height}`)}catch(e){setError(e.name==='NotAllowedError'?'Allow camera access in Safari, then tap Open camera again.':e.message)}}
- function nextTarget(){const s=current.current;if(target)return target;const last=s.cards.at(-1);return last&&!last.back?{cardId:last.id,side:'back'}:{cardId:null,side:'front'}}
- async function capture(){if(mutating.current||!camera||current.current?.finishPending)return;mutating.current=true;setBusy(true);setError('');try{const capturedAt=Date.now();const v=video.current;if(v.videoWidth<300||v.videoHeight<300)throw Error('Camera is still starting. Try again.');const canvas=document.createElement('canvas');canvas.width=v.videoWidth;canvas.height=v.videoHeight;canvas.getContext('2d').drawImage(v,0,0);const blob=await new Promise(r=>canvas.toBlob(r,'image/jpeg',.96));if(!blob||blob.size>MAX_IMAGE_BYTES)throw Error('Photo could not be saved. Try again.');const bytes=await blob.arrayBuffer(),hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join(''),aid=uuid(),t=nextTarget();await localPut('asset:'+aid,{blob,sha256:hash});const s=current.current,cards=s.cards.map(c=>({...c}));let card=cards.find(c=>c.id===t.cardId);if(!card){if(cards.length>=200)throw Error('Finish this 200-card session before starting another.');card={id:uuid()};cards.push(card)}card[t.side]={capturedAt,id:aid,sha256:hash,bytes:blob.size,mime:'image/jpeg',received:false,width:canvas.width,height:canvas.height};await save({...s,cards});setTarget(null);upload()}catch(e){setError('Photo not added: '+e.message)}finally{mutating.current=false;setBusy(false)}}
+ async function openCamera() {
+  const id = current.current?.id
+  const viewfinder = video.current
+  if (cameraRequest.current || !id || !viewfinder || current.current.finishPending) return
+  const request = {}
+  cameraRequest.current = request
+  setError('')
+  try {
+   if (!navigator.mediaDevices?.getUserMedia) throw Error('Camera requires Safari on a secure HTTPS page.')
+   const nextStream = await navigator.mediaDevices.getUserMedia({audio:false, video:{facingMode:{ideal:'environment'}, width:{ideal:4096}, height:{ideal:3072}}})
+   if (cameraRequest.current !== request || video.current !== viewfinder || current.current?.id !== id || current.current.finishPending) {
+    nextStream.getTracks().forEach(track => track.stop())
+    return
+   }
+   stream.current = nextStream
+   viewfinder.srcObject = nextStream
+   await viewfinder.play()
+   if (cameraRequest.current !== request) return
+   setCamera(true)
+   const {width,height} = nextStream.getVideoTracks()[0].getSettings()
+   setResolution(width && height ? `${width} × ${height}` : '')
+  } catch (e) {
+   if (cameraRequest.current === request) {
+    stop()
+    setError(e.name === 'NotAllowedError' ? 'Allow camera access in Safari, then tap Open camera again.' : e.message)
+   }
+  } finally {
+   if (cameraRequest.current === request) cameraRequest.current = null
+  }
+ }
+ function nextTarget(s) {
+  if (target) return target
+  const last = s?.cards.at(-1)
+  return last && !last.back ? {cardId:last.id,side:'back'} : {cardId:null,side:'front'}
+ }
+ function retake(cardId, side) {
+  setTarget({cardId,side})
+  if (!camera) openCamera()
+  else shutter.current?.focus({preventScroll:true})
+ }
+ async function capture() {
+  const s = current.current
+  if (mutating.current || !camera || !stream.current || !s || s.finished || s.finishPending) return
+  const t = nextTarget(s)
+  if (!t.cardId && s.cards.length >= 200) return
+  mutating.current = true
+  setBusy(true)
+  setError('')
+  let stagedId
+  try {
+   const capturedAt = Date.now(), v = video.current
+   const width = v.videoWidth, height = v.videoHeight
+   if (width < 300 || height < 300 || v.readyState < 2) throw Error('Camera is still starting. Try again.')
+   const canvas = document.createElement('canvas')
+   canvas.width = width
+   canvas.height = height
+   let blob
+   try {
+    canvas.getContext('2d').drawImage(v,0,0)
+    blob = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',.96))
+   } finally {
+    canvas.width = canvas.height = 0
+   }
+   if (!blob || blob.size > MAX_IMAGE_BYTES) throw Error('Photo could not be saved. Try again.')
+   const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())), b => b.toString(16).padStart(2,'0')).join('')
+   const id = uuid()
+   await localPut('asset:'+id,{blob,sha256:hash})
+   stagedId = id
+   const cards = s.cards.map(card => ({...card}))
+   let card = cards.find(card => card.id === t.cardId)
+   if (!card) {
+    card = {id:uuid()}
+    cards.push(card)
+   }
+   card[t.side] = {capturedAt,id,sha256:hash,bytes:blob.size,mime:'image/jpeg',received:false,width,height}
+   await save({...s,cards})
+   setTarget(null)
+   upload()
+  } catch (e) {
+   if (stagedId) await localDelete('asset:'+stagedId).catch(()=>{})
+   setError('Photo not added: '+e.message)
+  } finally {
+   mutating.current = false
+   setBusy(false)
+  }
+ }
+ useEffect(() => {
+  if (!camera || session?.finished || session?.finishPending) return
+  function onRemoteKey(event) {
+   const key = event.key
+   if (document.hidden || event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return
+   if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable], [role="textbox"]')) return
+   if (configuringRemote.current && key === 'Escape') {
+    event.preventDefault()
+    clearLearning()
+    shutter.current?.focus({preventScroll:true})
+    return
+   }
+   const isCaptureKey = key === 'Enter' || key === ' ' || (!!remoteKey && key === remoteKey)
+   if (configuringRemote.current) {
+    if (!key || /^(Tab|Escape|Shift|Control|Meta|Alt|CapsLock|Dead|Unidentified)$/.test(key)) return
+    if (event.target instanceof Element && event.target.closest('button, a, summary')) return
+    event.preventDefault()
+    if (event.repeat) return
+    try { localStorage.setItem('eetee.capture.remoteKey',key) } catch {}
+    setRemoteKey(key)
+    clearLearning()
+    lastRemotePress.current = performance.now()
+    shutter.current?.focus({preventScroll:true})
+    return
+   }
+   if (!isCaptureKey) return
+   if ((key === 'Enter' || key === ' ') && event.target !== shutter.current && event.target instanceof Element && event.target.closest('button, a, summary, [role="button"]')) return
+   event.preventDefault()
+   if (event.repeat || performance.now() - lastRemotePress.current < 250) return
+   lastRemotePress.current = performance.now()
+   capture()
+  }
+  window.addEventListener('keydown',onRemoteKey,true)
+  return () => window.removeEventListener('keydown',onRemoteKey,true)
+ })
  async function upload(){if(uploading.current||!current.current||current.current.finished)return;uploading.current=true
   try{const s=current.current;await api('create',{id:s.id,name:s.name,hints:s.hints})
    while(true){const s=current.current;if(!s||s.finished)break;let a;for(const c of s.cards){a=[c.front,c.back].find(x=>x&&!x.received);if(a)break}if(!a)break
@@ -115,21 +285,87 @@ export default function CaptureDesk(){
     }
    }
    const r=await api('finish',{id:s.id,clips,cards:s.cards.map(c=>({id:c.id,front:c.front.id,back:c.back.id,frontAt:c.front.capturedAt,backAt:c.back.capturedAt}))});await save({...s,finished:true,receipt:r});stop();setProgress('All images received · ready for intake.');refresh();for(const clip of clips)for(let part=0;part<clip.parts;part++)await localDelete(clip.id+':'+part);await localDelete('voice:'+s.id);for(const c of s.cards)for(const side of ['front','back'])await localDelete('asset:'+c[side].id)}catch(e){setError('Session completion not confirmed. Tap Finish session again to safely retry. '+e.message)}finally{mutating.current=false;setBusy(false)}}
- const cards=session?.cards||[],photos=cards.flatMap(c=>[c.front,c.back]).filter(Boolean),received=photos.filter(a=>a.received).length,complete=cards.length>0&&cards.every(c=>c.front?.received&&c.back?.received),next=session?nextTarget():{side:'front'}
- return <section className={styles.desk}><header className={styles.heading}><div><span className={styles.eyebrow}>YOUR COLLECTION STARTS HERE</span><h1>Capture cards</h1><p>Front. Back. Next card. Choose existing photos or use the camera.</p></div><a href="/admin/inventory">Back to inventory ↗</a></header>
+ const cards = session?.cards || []
+ const photos = cards.flatMap(c => [c.front,c.back]).filter(Boolean)
+ const received = photos.filter(a => a.received).length
+ const pairedCount = cards.filter(c => c.front && c.back).length
+ const complete = pairedCount > 0 && pairedCount === cards.length && received === photos.length
+ const next = nextTarget(session)
+ const activeIndex = next.cardId ? cards.findIndex(c => c.id === next.cardId) : cards.length
+ const activeCard = cards[activeIndex]
+ const recentIndex = cards.findLastIndex(c => c.front && c.back && c.id !== activeCard?.id)
+ const atLimit = !next.cardId && cards.length >= 200
+ const captureInstruction = session?.finishPending ? 'Confirming batch receipt' : atLimit ? 'Batch limit reached' :
+  target ? `Retake the ${next.side}` : next.side === 'back' ? 'Front saved. Flip to the back.' : 'Capture the front'
+ const readyToRetake = !busy && !session?.finishPending
+ const remoteKeyLabel = remoteKey === ' ' ? 'Space' : remoteKey
+
+ return <section className={styles.desk}><header className={styles.heading}><div><h1>Capture cards</h1><p>Photograph each card front, then back.</p></div><a href="/admin/inventory">Back to inventory ↗</a></header>
  {!loaded?<p>Opening saved captures…</p>:!session?<div className={styles.start}><h2>Start a capture session</h2><label>Session name<input value={name} maxLength={120} onChange={e=>setName(e.target.value)} placeholder="2026 Heritage · new arrivals"/></label><label>Set hints or notes <small>optional</small><textarea value={hints} maxLength={2000} onChange={e=>setHints(e.target.value)} placeholder="Anything useful for identifying these cards"/></label><button className={styles.primary} disabled={busy} onClick={start}>Start camera session</button>
  <input ref={picker} type="file" accept="image/*" multiple hidden onChange={importPhotos}/>
  <button disabled={busy} onClick={()=>picker.current.click()}>Select photos to upload</button>
  <p>Choose both sides of each card. Numbered Camera photos are paired by filename. For other photos, select in front/back order.</p>
  {busy && <p role="status">{progress}</p>}</div>:<>
- <div className={styles.summary}><div><small>SESSION</small><h2>{session.name}</h2></div><strong>{cards.length} cards <span> / </span> {received} of {photos.length} images received</strong><span className={styles.badge}>{session.finished?'Ready for intake':session.finishPending?'Confirming receipt':'Capturing'}</span></div>
+ <div className={styles.summary}><div><small>SESSION</small><h2>{session.name}</h2></div><strong>{pairedCount} complete {pairedCount === 1 ? 'card' : 'cards'} <span> / </span> {received} of {photos.length} images received</strong><span className={styles.badge}>{session.finished?'Ready for intake':session.finishPending?'Confirming receipt':'Capturing'}</span></div>
  {!session.finished && !session.finishPending && !cards.length && <>
   <input ref={picker} type="file" accept="image/*" multiple hidden onChange={importPhotos}/>
   <button className={styles.primary} disabled={busy} onClick={()=>picker.current.click()}>Select photos to upload</button>
  </>}
- {session.finished?<div className={styles.success}><h2>Safely received ✓</h2><p>{cards.length} cards · {photos.length} images. Your session is ready for intake. Identification and valuation have not run yet.</p><button className={styles.primary} onClick={async()=>{await localDelete('active');current.current=null;setSession(null);setProgress('');setName('');setHints('')}}>Capture another session</button></div>:<div className={styles.captureGrid}><div className={styles.cameraPanel}><div className={styles.viewfinder}><video ref={video} playsInline muted autoPlay/><div className={styles.guide} aria-hidden="true"/>{!camera&&<div className={styles.cameraPrompt}><h2>Your iPad is the camera</h2><p>Use even lighting and leave a little space around every edge.</p><button onClick={openCamera} className={styles.primary}>Open camera</button></div>}</div><div className={styles.cameraActions}><div><strong>{target?'Retake':'Capture'} {next.side}</strong><small>{resolution||'Rear camera'} · Full frame preserved</small></div><button className={styles.shutter} disabled={!camera||busy||session.finishPending} onClick={capture}>Take {next.side} photo</button>{camera&&<button disabled={voice.pending||busy||session.finishPending} aria-pressed={voice.recording} onClick={voice.recording?voice.stop:voice.start}>{voice.recording?'Recording · stop mic':'Record voice hints'}</button>}{camera&&<button disabled={voice.pending} onClick={async()=>{await voice.stop();stop()}}>Pause camera</button>}{target&&<button onClick={()=>setTarget(null)}>Cancel retake</button>}</div></div><aside className={styles.instructions}><span className={styles.eyebrow}>CAPTURE → RECEIVE → PROCESS</span><h2>One card at a time.</h2><ol><li>Photograph the front.</li><li>Flip it and photograph the back.</li><li>Move to the next card.</li></ol><p>Check the thumbnails. You can retake either side before finishing.</p><p className={styles.notice}>Keep this screen open until uploads finish. Pending photos are stored on this iPad; do not clear Safari website data before they are received.</p><button onClick={()=>{setError('');upload()}}>Retry pending uploads</button><button className={styles.primary} disabled={!complete||busy||voice.pending} onClick={finish}>Finish session</button><small>Finishing makes this session available for intake. It does not list any cards for sale.</small></aside></div>}
+ {session.finished?<div className={styles.success}><h2>Safely received ✓</h2><p>{cards.length} cards · {photos.length} images. Your session is ready for intake. Identification and valuation have not run yet.</p><button className={styles.primary} onClick={async()=>{await localDelete('active');current.current=null;setSession(null);setReviewOpen(false);setProgress('');setName('');setHints('')}}>Capture another session</button></div>:<div className={styles.captureGrid}>
+  <div className={styles.cameraPanel}>
+   <div className={styles.viewfinder}>
+    <video ref={video} playsInline muted autoPlay/>
+    <div className={styles.guide} aria-hidden="true"/>
+    {!camera && <div className={styles.cameraPrompt}>
+     <p>Use even lighting and leave space around every edge.</p>
+     <button disabled={busy || session.finishPending} onClick={openCamera} className={styles.primary}>Open camera</button>
+    </div>}
+   </div>
+   <div className={styles.cameraActions}>
+    <div role="status"><strong>{captureInstruction}</strong><small>{resolution || 'Rear camera'} · Full frame preserved</small></div>
+    <button ref={shutter} className={styles.shutter} disabled={!camera || busy || session.finishPending || atLimit} onClick={() => {clearLearning();capture()}}>Take {next.side} photo</button>
+    {target && <button disabled={busy} onClick={() => setTarget(null)}>Cancel retake</button>}
+   </div>
+   {!session.finishPending && <div className={styles.captureTray}>
+    {!atLimit && <section className={styles.activePair}>
+     <h3>Card {activeIndex + 1}{target ? ' · Retake' : ''}</h3>
+     <CapturePair card={activeCard} number={activeIndex + 1} activeSide={next.side} canRetake={readyToRetake} onRetake={retake}/>
+    </section>}
+    {recentIndex >= 0 && <section className={styles.recentPair} key={cards[recentIndex].id}>
+     <h3>Card {recentIndex + 1} · Pair saved ✓</h3>
+     <CapturePair card={cards[recentIndex]} number={recentIndex + 1} canRetake={readyToRetake} onRetake={retake}/>
+    </section>}
+   </div>}
+   {camera && !session.finishPending && <div className={styles.cameraTools}>
+    {learning ? <>
+     <p ref={remotePrompt} tabIndex={-1} role="status">Press the remote once. If Safari sees it, the button will be saved. If it only changes the iPad volume, use a keyboard-mode remote.</p>
+     <button onClick={() => {clearLearning();shutter.current?.focus({preventScroll:true})}}>Cancel remote setup</button>
+    </> : <>
+     <button disabled={busy} onClick={() => {configuringRemote.current=true;setLearning(true)}}>{remoteKey ? 'Change remote button' : 'Set up Bluetooth remote'}</button>
+     <small role="status">{remoteKey ? `Remote ready · ${remoteKeyLabel}` : 'Space or Enter also takes a photo.'}</small>
+    </>}
+    <button disabled={voice.pending || busy} aria-pressed={voice.recording} onClick={voice.recording ? voice.stop : voice.start}>{voice.recording ? 'Recording · stop mic' : 'Record voice hints'}</button>
+    <button disabled={voice.pending || busy} onClick={async () => {await voice.stop();stop()}}>Pause camera</button>
+   </div>}
+  </div>
+  <aside className={styles.instructions}>
+   <h2>Finish batch</h2>
+   <p className={styles.notice}>Keep this screen open until uploads finish. Pending photos are stored on this iPad.</p>
+   <button onClick={() => {setError('');upload()}}>Retry pending uploads</button>
+   <button className={styles.primary} disabled={!complete || busy || voice.pending} onClick={() => finish()}>Finish session</button>
+  </aside>
+ </div>}
  <div role="status" aria-live="polite" className={styles.status}>{progress}</div>
- <div className={styles.cards}>{cards.map((c,i)=><article key={c.id}><h3>Card {String(i+1).padStart(2,'0')}</h3><div className={styles.pair}>{['front','back'].map(side=><div key={side}><Photo asset={c[side]} label={`Card ${i+1} ${side}`}/>{!session.finished&&<button disabled={busy||session.finishPending} onClick={()=>{setTarget({cardId:c.id,side});if(!camera)openCamera()}}>{c[side]?'Retake':'Capture'} {side}</button>}</div>)}</div></article>)}</div></>}
+ {cards.length > 0 && <details className={styles.gallery} open={reviewOpen} onToggle={e => setReviewOpen(e.currentTarget.open)}>
+  <summary>Review captured cards ({cards.length})</summary>
+  <div className={styles.cards}>{reviewOpen && cards.map((card,index) => <article key={card.id}>
+   <h3>Card {index + 1}</h3>
+   <CapturePair card={card} number={index + 1} canRetake={readyToRetake} onRetake={session.finished ? null : (id,side) => {
+    retake(id,side)
+    video.current?.scrollIntoView({block:'start'})
+   }}/>
+  </article>)}</div>
+ </details>}</>}
  {error&&<div role="alert" className={styles.error}>{error}</div>}
  <section className={styles.history}><h2>Recent sessions</h2>{!history.length?<p>Your received sessions will appear here.</p>:history.map(s=><div key={s.id}><strong>{s.name}</strong><span>{s.status==='ready'?`${s.cards.length} cards · Ready for intake`:`${s.received} images received · Not finished`}</span><small>{new Date(Number(s.created_at)).toLocaleString()}</small>{s.intake?.map(r=><small key={r.card_id}>{r.status==='linked_existing'?'Linked to existing card '+r.copy_id:r.status==='imported'?'Inventoried as '+r.copy_id:r.status==='staged'?'Awaiting processing worker':'Needs attention'} · {r.message}</small>)}</div>)}</section></section>
 }
