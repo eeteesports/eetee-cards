@@ -274,12 +274,45 @@ export default function CaptureDesk(){
    }setProgress('All captured images received.');refresh()
   }catch(e){setProgress('Upload paused · local photos retained');setError(e.message)}finally{uploading.current=false}
  }
- async function finish(){if(mutating.current||uploading.current)return;mutating.current=true;setBusy(true);setError('');try{const s=current.current;if(!s.cards.length||s.cards.some(c=>!c.front?.received||!c.back?.received))throw Error('Capture both sides and wait for every image to be received.');await save({...s,finishPending:true});await voice.stop();stop();
-   const recorded=await localGet('voice:'+s.id)||[]
+ async function finish(imagesOnly=false){if(mutating.current)return;if(uploading.current){setError('Image uploads are still finishing. Try Finish session again once they are received.');return}mutating.current=true;setBusy(true);setError('');try{const s=current.current;if(!s.cards.length||s.cards.some(c=>!c.front?.received||!c.back?.received))throw Error('Capture both sides and wait for every image to be received.');await save({...s,finishPending:true})
+   setProgress('Closing the microphone recording…')
+   if(imagesOnly) await voice.stop().catch(()=>{})
+   else await voice.stop()
+   stop()
+   const recorded=imagesOnly?[]:(await localGet('voice:'+s.id)||[])
    if(recorded.some(c=>c.failed))throw Error('Recording storage failed on this iPad. Saved photos and audio were retained.')
    const clips=recorded.filter(c=>c.parts)
-   for(const clip of clips){
+   const uploads=[]
+   for(const [index,clip] of clips.entries()){
+    if(!/^audio\/(mp4|webm|ogg)/.test(clip.mime||'')){
+     const first=await localGet(clip.id+':0');clip.mime=first?.type||''
+    }
+    if(clip.uploadVersion===2){
+     setProgress(`Preparing recording ${index+1} of ${clips.length}…`)
+     const blobs=[]
+     for(let part=0;part<clip.parts;part++){
+      const blob=await localGet(clip.id+':'+part)
+      if(!blob)throw Error('Missing local audio chunk.')
+      blobs.push(blob)
+     }
+     const recording=new Blob(blobs,{type:clip.mime})
+     const count=Math.ceil(recording.size/CHUNK_BYTES)
+     for(let start=0;start<count;start+=4){
+      const parts=Array.from({length:Math.min(4,count-start)},(_,index)=>start+index)
+      const results=await Promise.allSettled(parts.map(async part=>{
+       const bytes=new Uint8Array(await recording.slice(part*CHUNK_BYTES,(part+1)*CHUNK_BYTES).arrayBuffer())
+       return api('voice',{id:s.id,clip:clip.id,part,offset:0,data:base64(bytes)})
+      }))
+      const failed=results.find(result=>result.status==='rejected')
+      if(failed)throw failed.reason
+      setProgress(`Uploading recording ${index+1} of ${clips.length} · ${start+parts.length}/${count} parts`)
+     }
+     uploads.push({id:clip.id,start:clip.start,mime:clip.mime,parts:count})
+     continue
+    }
+    uploads.push(clip)
     for(let part=0;part<clip.parts;part++){
+     setProgress(`Uploading recording ${index+1} of ${clips.length} · ${part+1}/${clip.parts} parts`)
      const blob=await localGet(clip.id+':'+part)
      if(!blob)throw Error('Missing local audio chunk.')
      const bytes=new Uint8Array(await blob.arrayBuffer())
@@ -288,7 +321,8 @@ export default function CaptureDesk(){
      }
     }
    }
-   const r=await api('finish',{id:s.id,clips,cards:s.cards.map(c=>({id:c.id,front:c.front.id,back:c.back.id,frontAt:c.front.capturedAt,backAt:c.back.capturedAt}))});await save({...s,finished:true,receipt:r});stop();setProgress('All images received · ready for intake.');refresh();for(const clip of clips)for(let part=0;part<clip.parts;part++)await localDelete(clip.id+':'+part);await localDelete('voice:'+s.id);for(const c of s.cards)for(const side of ['front','back'])await localDelete('asset:'+c[side].id)}catch(e){setError('Session completion not confirmed. Tap Finish session again to safely retry. '+e.message)}finally{mutating.current=false;setBusy(false)}}
+   setProgress('Confirming the batch receipt…')
+   const r=await api('finish',{id:s.id,clips:uploads,cards:s.cards.map(c=>({id:c.id,front:c.front.id,back:c.back.id,frontAt:c.front.capturedAt,backAt:c.back.capturedAt}))});await save({...s,finished:true,receipt:r});stop();setProgress(imagesOnly?'Photos received. The recording is still saved on this iPad.':'All images received · ready for intake.');refresh();for(const clip of clips)for(let part=0;part<clip.parts;part++)await localDelete(clip.id+':'+part);if(!imagesOnly)await localDelete('voice:'+s.id);for(const c of s.cards)for(const side of ['front','back'])await localDelete('asset:'+c[side].id)}catch(e){setProgress('Batch completion paused. Saved photos are retained.');setError('Try Finish session again, or finish with photos only to keep the batch moving. '+e.message)}finally{mutating.current=false;setBusy(false)}}
  const cards = session?.cards || []
  const photos = cards.flatMap(c => [c.front,c.back]).filter(Boolean)
  const received = photos.filter(a => a.received).length
@@ -349,7 +383,7 @@ export default function CaptureDesk(){
      <small role="status">{remoteKey ? `Remote ready · ${remoteKeyLabel}` : 'Space or Enter also takes a photo.'}</small>
     </>}
     <button disabled={voice.pending || busy} aria-pressed={voice.recording} onClick={voice.recording ? voice.stop : voice.start}>{voice.recording ? 'Recording · stop mic' : 'Record voice hints'}</button>
-    <button disabled={voice.pending || busy} onClick={async () => {await voice.stop();stop()}}>Pause camera</button>
+    <button disabled={voice.pending || busy} onClick={async () => {try {await voice.stop()}catch(e){setError(e.message)}finally{stop()}}}>Pause camera</button>
    </div>}
   </div>
   <aside className={styles.instructions}>
@@ -357,6 +391,7 @@ export default function CaptureDesk(){
    <p className={styles.notice}>Keep this screen open until uploads finish. Pending photos are stored on this iPad.</p>
    <button onClick={() => {setError('');upload()}}>Retry pending uploads</button>
    <button className={styles.primary} disabled={!complete || busy || voice.pending} onClick={() => finish()}>Finish session</button>
+   {session.finishPending&&<button disabled={!complete||busy||voice.pending} onClick={()=>finish(true)}>Finish with photos only</button>}
   </aside>
  </div>}
  <div role="status" aria-live="polite" className={styles.status}>{progress}</div>
@@ -379,13 +414,13 @@ export default function CaptureDesk(){
    const ready=receipts.filter(item=>['imported','linked_existing'].includes(item.status))
    const blocked=receipts.filter(item=>item.status==='blocked')
    const staged=receipts.filter(item=>item.status==='staged')
-   const query=encodeURIComponent(batch.name)
+   const query=batch.hasReview?'batch='+encodeURIComponent(batch.id):'q='+encodeURIComponent(batch.name)
    return <div key={batch.id}>
     <strong>{batch.name}</strong>
     <span>{batch.status==='ready'?`${batch.cards.length} cards`:`${batch.received} images received · Not finished`}</span>
-    {batch.status==='ready'&&<span>{ready.length} processed · {blocked.length} need attention · {staged.length} processing</span>}
-    {(ready.length>0||blocked.length>0)&&<a href={'/admin/inventory?q='+query}>Review cards and flags</a>}
-    {ready.length>0&&<a href={'/admin/list?q='+query}>Review single-card prices</a>}
+    {batch.status==='ready'&&<span>{ready.length} processed · {blocked.length} need attention · {staged.length} processing{batch.pricingResearch>0?' · '+batch.pricingResearch+' in pricing research':''}</span>}
+    {(ready.length>0||blocked.length>0)&&<a href={'/admin/inventory?'+query}>Review cards and flags</a>}
+    {ready.length>0&&<a href={'/admin/list?'+query}>Review single-card prices</a>}
     <small>{new Date(Number(batch.created_at)).toLocaleString()}</small>
     {blocked.map(item=><small key={item.card_id}>{item.message}</small>)}
    </div>

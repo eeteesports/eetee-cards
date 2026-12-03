@@ -8,6 +8,7 @@ const variant=c=>[c.family,c.parallel,c.serial,c.rookie?'RC':''].filter(Boolean)
 export default function InventoryLookup({scope='inventory'}){
  const [data,setData]=useState({records:[],syncedAt:null}),[error,setError]=useState(''),[loading,setLoading]=useState(true)
  const [query,setQuery]=useState(''),[set,setSet]=useState(''),[parallel,setParallel]=useState(''),[number,setNumber]=useState(''),[listing,setListing]=useState(''),[ownership,setOwnership]=useState(''),[page,setPage]=useState(0),[active,setActive]=useState(null)
+ const [batch,setBatch]=useState('')
  const inFlight=useRef(false),dialog=useRef(null)
  const refresh=useCallback(async()=>{
   if(inFlight.current)return;inFlight.current=true;setLoading(true)
@@ -22,15 +23,15 @@ export default function InventoryLookup({scope='inventory'}){
   }catch(e){setError(e.message||'Refresh failed. Showing the last loaded inventory.')}finally{inFlight.current=false;setLoading(false)}
  },[scope])
  useEffect(()=>{refresh();const tick=()=>{if(!document.hidden)refresh()};const timer=setInterval(tick,60000);window.addEventListener('focus',tick);return()=>{clearInterval(timer);window.removeEventListener('focus',tick)}},[refresh])
- useEffect(()=>{setQuery(new URLSearchParams(window.location.search).get('q')||'')},[])
+ useEffect(()=>{const params=new URLSearchParams(window.location.search);setQuery(params.get('q')||'');setBatch(params.get('batch')||'')},[])
  const indexed=useMemo(()=>data.records.map(c=>({...c,search:searchText(c)})),[data.records])
  const sets=useMemo(()=>[...new Set(data.records.map(c=>[c.brand,c.set].filter(Boolean).join(' ')).filter(Boolean))].sort(),[data.records])
  const parallels=useMemo(()=>[...new Set(data.records.map(c=>c.parallel).filter(Boolean))].sort(),[data.records])
- const shown=useMemo(()=>indexed.filter(c=>matches(c.search,query)&&(!set||[c.brand,c.set].filter(Boolean).join(' ')===set)&&(!parallel||c.parallel===parallel)&&(!number||normalize(c.number)===normalize(number))&&(!listing||c.listing.key===listing)&&(!ownership||c.ownership===ownership)),[indexed,query,set,parallel,number,listing,ownership])
+ const shown=useMemo(()=>indexed.filter(c=>(!batch||c.captureReview?.sessionId===batch)&&matches(c.search,query)&&(!set||[c.brand,c.set].filter(Boolean).join(' ')===set)&&(!parallel||c.parallel===parallel)&&(!number||normalize(c.number)===normalize(number))&&(!listing||c.listing.key===listing)&&(!ownership||c.ownership===ownership)),[indexed,batch,query,set,parallel,number,listing,ownership])
  useEffect(()=>setPage(0),[query,set,parallel,number,listing,ownership])
  useEffect(()=>{if(active)dialog.current?.showModal()},[active])
  const pages=Math.max(1,Math.ceil(shown.length/40)),currentPage=Math.min(page,pages-1),selected=data.records.find(c=>c.key===active)
- function clear(){setQuery('');setSet('');setParallel('');setNumber('');setListing('');setOwnership('')}
+ function clear(){setBatch('');setQuery('');setSet('');setParallel('');setNumber('');setListing('');setOwnership('')}
  const stale=data.syncedAt&&Date.now()-new Date(data.syncedAt).getTime()>10*60*1000
  return <div className={styles.page}>
   <header className={styles.heading}><div><span className={styles.eyebrow}>{scope==='pc'?'PERSONAL COLLECTION':'EETEE INVENTORY'}</span><h1>{scope==='pc'?'Your PC inventory':'Find a card in inventory'}</h1><p>{scope==='pc'?'Cards marked PC or Personal collection in the Collection field.':'Search any attribute, including cards not listed for sale. Cards marked PC are kept in Collecting.'}</p></div><button onClick={refresh} disabled={loading}>{loading?'Refreshing…':'Refresh inventory'}</button></header>
