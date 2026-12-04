@@ -17,6 +17,8 @@ const soldLot = 'chicago-bears-02'
 const isBears = card => card.teams?.some(name => name.trim().toLowerCase() === 'chicago bears')
 const currency = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 2})
 const price = cents => currency.format(cents / 100)
+const singlePriceFloor = 200
+const bundleSize = 30
 const bundlePrice = count => Math.min(2500, Math.round(count * 25 / 30) * 100)
 const choice = (subject, body) => 'mailto:eeteecards@gmail.com?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body)
 const saleButton = 'inline-flex items-center justify-center rounded-lg bg-gold-300 px-4 py-2.5 text-sm font-semibold text-navy-950 hover:bg-gold-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold-300'
@@ -77,7 +79,7 @@ async function bearsInventory() {
       id, player: card.player, year: card.year, brand: card.brand, set: card.set, number: card.number,
       family: card.family, parallel: card.parallel, rookie: card.rookie === true,
       front: original?.front, cents, ebay: ebay?.[1],
-      lot: !cents && assigned?.lot === recoveredLot ? recoveredLot : null,
+      lot: assigned?.lot === recoveredLot ? recoveredLot : null,
       thumbnail: !original?.front && copy.images?.front ? [row.source_id, row.copy_id] : null,
     })
   }
@@ -97,10 +99,16 @@ async function bearsInventory() {
     }
   }
   const sorted = [...sellable.values()].sort((a, b) => a.player.localeCompare(b.player) || String(b.year).localeCompare(String(a.year)))
+  const bundleCards = sorted.filter(card => (card.cents ?? 0) <= singlePriceFloor)
+  const loose = bundleCards.filter(card => !card.lot)
+  const extraBundles = []
+  for (let index = 0; index < loose.length; index += bundleSize) {
+    extraBundles.push(loose.slice(index, index + bundleSize))
+  }
   return {
-    singles: sorted.filter(card => card.cents),
-    lot: sorted.filter(card => card.lot === recoveredLot),
-    loose: sorted.filter(card => !card.lot && !card.cents),
+    singles: sorted.filter(card => card.cents > singlePriceFloor),
+    lot: bundleCards.filter(card => card.lot === recoveredLot),
+    extraBundles,
   }
 }
 
@@ -145,6 +153,7 @@ function Bundle({cards, title, anchor, featured}) {
     <div className="mt-4 grid grid-cols-3 gap-2" aria-label="Cards from this bundle">
       {picks.map(card => <img key={card.id} src={card.front} alt={card.player + ' card front'} loading="lazy" className="aspect-[4/5] w-full rounded-lg bg-navy-950 object-contain p-2" />)}
     </div>
+    {cards.some(card => card.ebay) && <p className="mt-3 text-sm text-navy-100">Some cards are also listed on eBay. Please confirm bundle availability with me.</p>}
     <details className="mt-4">
       <summary className="cursor-pointer py-2 font-semibold text-royal-100">See all {cards.length} cards</summary>
       <div className="mt-3"><Cards cards={cards} /></div>
@@ -159,7 +168,7 @@ export default async function BearsPage() {
   } catch (error) {
     console.error('Bears catalog unavailable', error.code || error.name)
   }
-  const {singles = [], lot = [], loose = []} = inventory || {}
+  const {singles = [], lot = [], extraBundles = []} = inventory || {}
   return <div className="min-h-screen bg-navy-950 text-navy-50">
     <header className="border-b border-navy-600 bg-navy-900">
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-8 sm:py-12">
@@ -170,17 +179,17 @@ export default async function BearsPage() {
         <p className="mt-4 max-w-xl text-base text-navy-100">Browse the bundles and singles below. Reply to my Marketplace message or email me to confirm availability and arrange pickup or shipping.</p>
         {inventory && <nav aria-label="On this page" className="mt-5 flex flex-wrap gap-x-5 gap-y-2 font-semibold text-gold-200">
           {lot.length > 0 && <a href="#team-lot" className="underline underline-offset-4">Team lot</a>}
-          {loose.length > 0 && <a href="#pickup-bundle" className="underline underline-offset-4">Mini bundle</a>}
+          {extraBundles.length > 0 && <a href="#bears-bundle-1" className="underline underline-offset-4">More bundles</a>}
           {singles.length > 0 && <a href="#singles" className="underline underline-offset-4">Singles ({singles.length})</a>}
         </nav>}
       </div>
     </header>
     <div className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-8">
       {!inventory && <p>Inventory is temporarily unavailable. <a className="underline" href={choice('Chicago Bears cards', 'Hi Evan, what Bears cards are available?')}>Ask about Bears cards</a>.</p>}
-      {inventory && !singles.length && !lot.length && !loose.length && <p>No Bears cards are showing as available right now.</p>}
+      {inventory && !singles.length && !lot.length && !extraBundles.length && <p>No Bears cards are showing as available right now.</p>}
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <Bundle cards={lot} title="Chicago Bears Team Lot" anchor="team-lot" featured={['Caleb Williams', 'Rome Odunze', 'Colston Loveland']} />
-        <Bundle cards={loose} title="Bears Mini Bundle" anchor="pickup-bundle" featured={['Brian Urlacher', 'William Perry', 'Colston Loveland']} />
+        {extraBundles.map((cards, index) => <Bundle key={index} cards={cards} title={'Bears Bundle ' + (index + 1)} anchor={'bears-bundle-' + (index + 1)} featured={['Brian Urlacher', 'William Perry', 'Colston Loveland']} />)}
       </div>
       {singles.length > 0 && <section id="singles" className="scroll-mt-6">
         <h2 className="mb-4 font-display text-2xl font-bold">Priced singles</h2>
