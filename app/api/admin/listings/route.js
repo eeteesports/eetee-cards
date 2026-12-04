@@ -1,7 +1,7 @@
 import {getServerSession} from 'next-auth'
 import {authOptions} from '@/lib/auth'
 import {sameReviewOrigin} from '@/lib/imageReviewInput.mjs'
-import {checkListingDuplicates,loadListing,saveListing,verifyListing,publishListing} from '@/lib/listingStore'
+import {checkListingDuplicates,loadListing,saveListing,prepareReadyListing,verifyListing,publishListing} from '@/lib/listingStore'
 import {sellerPolicies,conditionPolicies} from '@/lib/listingEbay'
 export const dynamic='force-dynamic'
 export const runtime='nodejs'
@@ -17,7 +17,7 @@ export async function POST(request){
  try{
   const raw=await request.text();if(Buffer.byteLength(raw)>22000)return Response.json({error:'Listing is too large.'},{status:413,headers})
   let body;try{body=JSON.parse(raw)}catch{return Response.json({error:'Invalid listing.'},{status:400,headers})}
-  const actions={save:saveListing,verify:verifyListing,publish:publishListing},action=body&&Object.hasOwn(actions,body.action)?actions[body.action]:null
+  const actions={save:saveListing,prepareReady:prepareReadyListing,verify:verifyListing,publish:publishListing},action=body&&Object.hasOwn(actions,body.action)?actions[body.action]:null
   if(!action)return Response.json({error:'Choose a listing action.'},{status:400,headers})
   return Response.json(await action(body),{headers})
  }catch(e){console.error('Listing action failed',e.name);return Response.json({error:e.status?e.message:'Could not complete this listing action. Reopen the draft to check its saved status.',...(e.status&&e.duplicates?{duplicates:e.duplicates}:{})},{status:e.status||503,headers})}

@@ -29,3 +29,17 @@
 .fields label{display:grid;gap:5px;font-size:13px}
 .fields :is(input,select){background:white;border:1px solid #b9cec3;border-radius:8px;padding:8px;max-width:100%}
 @media(max-width:650px){.listing{grid-template-columns:48px minmax(0,1fr) auto;gap:9px}.thumbnail{width:48px;height:62px}.listing .ending{grid-column:2 / -1}.panel{padding:12px}.heading h1{font-size:28px}}
+
+.sellerOverview{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:12px;margin-bottom:16px}
+.sellerOverview p{margin:8px 0}
+.sellerTabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+.sellerTabs button[aria-pressed=true]{background:#176b50;border-color:#176b50;color:white}
+.trend{display:flex;gap:6px;align-items:flex-end;margin-top:8px}
+.trendDay{display:grid;gap:2px;flex:1;max-width:84px;justify-items:center;font-size:11px}
+.trendDay i{width:70%;background:#5d977b;border-radius:3px 3px 0 0}
+.trendDay small{white-space:nowrap}
+.ordersTable{overflow:auto;margin:12px 0}.ordersTable table{border-collapse:collapse;width:100%;min-width:600px;font-size:13px}
+.ordersTable :is(th,td){border-bottom:1px solid #deebe2;padding:8px;text-align:left}
+.ordersTable small{display:block;color:#526b5e}.ordersTable a,.panel .batchHeader a{color:#17674d;text-decoration:underline}
+.batchCards{margin:20px 0}.batchCards h2{font-size:18px;font-weight:750;margin:0 0 10px}.batchCardGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.batchCardGrid h3{font-size:14px;font-weight:750;margin-bottom:6px}

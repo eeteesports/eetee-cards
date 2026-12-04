@@ -1,0 +1,22 @@
+.page{max-width:1330px;margin:auto;color:#203d33}
+.heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}
+.heading h1{font-size:34px;font-weight:750}
+.heading button{border:1px solid #b9cec3;background:white;border-radius:7px;padding:8px 12px}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(146px,1fr));gap:10px}
+.metric,.section{background:white;border:1px solid #d2e2d8;border-radius:10px;padding:15px}
+.metric{display:grid;gap:3px}.metric strong{font-size:28px}.metric span{font-size:13px;color:#506b5f}
+.tasks{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0 20px}.tasks a{background:#e6f1ea;color:#195744;border-radius:6px;padding:8px 12px}
+.section h2{font-size:20px;font-weight:750;margin:0 0 14px}
+.geography{display:grid;grid-template-columns:minmax(0,2fr) minmax(190px,1fr);gap:24px}
+.goal{display:flex;align-items:center;justify-content:space-between;gap:12px}.goal h3{font-weight:650}
+.section progress{width:100%;height:8px;accent-color:#217753;margin:5px 0 9px}
+.map{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px;margin:8px 0 12px}
+.map button{border:1px solid #d5e3d9;background:#eff4f0;border-radius:4px;min-height:28px;font-size:11px;font-weight:700;color:#446658;padding:2px 0}
+.map button[data-reached=true]{background:#267854;color:white;border-color:#267854}
+.map button[aria-pressed=true]{outline:2px solid #95612a;outline-offset:1px}
+.page :is(a,button):focus-visible{outline:3px solid #95612a;outline-offset:2px}
+.regions{display:grid;gap:5px;margin:8px 0 14px}
+.regions li{display:flex;justify-content:space-between;gap:6px;border-bottom:1px solid #ebf0ec;padding:4px 0;font-size:13px}
+.regions span[data-reached=true]{color:#176b50;font-weight:650}
+.note{color:#506b5f;font-size:13px;margin-top:12px}
+@media(max-width:720px){.geography{grid-template-columns:minmax(0,1fr);gap:16px}.map button{font-size:9px}}

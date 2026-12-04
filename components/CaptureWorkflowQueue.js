@@ -4,7 +4,7 @@ import Link from 'next/link'
 import {useOwnerQueue} from './useOwnerQueue'
 import styles from './WorkflowQueues.module.css'
 
-function Batch({batch}) {
+function Batch({batch, focused}) {
  const query = new URLSearchParams({batch:batch.id})
  const counts = [
   ['Received', batch.cards], ['Handed off', batch.handedOff],
@@ -14,7 +14,7 @@ function Batch({batch}) {
  return (
   <article className={styles.panel}>
    <header className={styles.batchHeader}>
-    <h2>{batch.name}</h2>
+    <h2>{focused ? batch.name : <Link className={styles.inlineAction} href={'/admin/batches?' + query}>{batch.name}</Link>}</h2>
     <time dateTime={new Date(batch.createdAt).toISOString()} className={styles.note}>
      {new Date(batch.createdAt).toLocaleDateString()}
     </time>
@@ -25,7 +25,7 @@ function Batch({batch}) {
      <div className={styles.actions}>
       {batch.ready > 0 && <Link href={'/admin/ready?' + query}>{batch.ready} ready for review{batch.withoutPrice > 0 ? ' · ' + batch.withoutPrice + ' need a price' : ''}</Link>}
       {batch.listed > 0 && <span>{batch.listed} listed</span>}
-      {batch.flagged > 0 && <Link href={'/admin/flagged?' + query}>{batch.flagged} flagged</Link>}
+      {batch.flagged > 0 && <Link href={'/admin/flags?' + query}>{batch.flagged} flagged</Link>}
       {batch.bundles > 0 && <span>{batch.bundles} for bundles</span>}
       {batch.blocked > 0 && <span>{batch.blocked} on hold during processing</span>}
       {batch.reviewed > 0 && <Link href={'/admin/inventory?' + query}>Batch inventory</Link>}
@@ -53,25 +53,40 @@ function Flag({item}) {
  )
 }
 
+function BatchCards({cards}){
+ if(!cards?.length)return null
+ return <section className={styles.batchCards}>
+  <h2>{cards.length} captured cards</h2>
+  <div className={styles.batchCardGrid}>{cards.map((card,index)=><article className={styles.panel} key={card.id}>
+   <h3>{card.player||'Card '+(index+1)}{card.number?' · #'+card.number:''}</h3>
+   <div className={styles.issuePhotos}>{['front','back'].filter(side=>card[side]).map(side=>{
+    const href='/api/admin/capture/image?'+new URLSearchParams({id:card[side]})
+    return <a key={side} href={href} target="_blank" rel="noreferrer"><img loading="lazy" alt={side+' of '+(card.player||'card '+(index+1))} src={href}/></a>
+   })}</div>
+   <p className={styles.note}>{card.issue||card.disposition||(card.state==='staged'?'In processing':'Awaiting handoff')}</p>
+  </article>)}</div>
+ </section>
+}
+
 export default function CaptureWorkflowQueue({mode, batch = ''}) {
  const flagged = mode === 'flagged'
- const {data,error,loading,refresh} = useOwnerQueue(flagged ? '/api/admin/workflow?view=' + (batch ? 'batch-flags' : 'flagged') : '/api/admin/workflow', 20000)
+ const {data,error,loading,refresh} = useOwnerQueue(flagged ? '/api/admin/workflow?view=' + (batch ? 'batch-flags' : 'flagged') : '/api/admin/workflow'+(batch?'?'+new URLSearchParams({batch}):''), 20000)
  const issues = data?.issues.filter(item => !batch || item.batchId === batch)
  return (
   <section className={styles.page}>
    <header className={styles.heading}>
-    <div><h1>{flagged ? 'Flagged' : 'Processing'}</h1>
+    <div><h1>{flagged ? 'Flags' : 'Batches'}</h1>
      <p>{flagged ? 'Resolve photo, pairing, and identification issues.' : 'Track finished web capture batches from receipt through inventory and pricing.'}</p>
     </div>
     <div className={styles.actions}>
-     <Link href={flagged ? '/admin/ready' : '/admin/capture'}>{flagged ? 'Go to Ready' : 'Capture cards'}</Link>
+     <Link href={flagged ? '/admin/ready' : '/admin/scan'}>{flagged ? 'Go to Ready' : 'Capture cards'}</Link>
      <button onClick={refresh} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</button>
     </div>
    </header>
    {error && <p role="alert" className={styles.error}>{error}</p>}
    {!data && loading && <p role="status">Loading {flagged ? 'flagged cards' : 'batches'}…</p>}
    {flagged && <>
-    {batch && <Link className={styles.inlineAction} href="/admin/flagged">Show flags from all batches</Link>}
+    {batch && <Link className={styles.inlineAction} href="/admin/flags">Show flags from all batches</Link>}
     <div className={styles.rows}>{issues?.map(item => <Flag key={item.copyId} item={item}/>)}</div>
     {!batch && data?.corrections.length > 0 && <section className={styles.rows} aria-label="Other cards requiring review">
      {data.corrections.map(item => <article key={item.key} className={styles.panel}>
@@ -91,7 +106,10 @@ export default function CaptureWorkflowQueue({mode, batch = ''}) {
     </nav>
    </>}
    {!flagged && <>
-    <div className={styles.rows}>{data?.batches.map(item => <Batch key={item.id} batch={item}/>)}</div>
+    {batch && <p><Link className={styles.inlineAction} href="/admin/batches">All batches</Link></p>}
+    <div className={styles.rows}>{data?.batches.filter(item => !batch || item.id === batch).map(item => <Batch key={item.id} batch={item} focused={Boolean(batch)}/>)}</div>
+    {batch && <BatchCards cards={data?.detail}/>}
+    {batch && data && !data.batches.some(item=>item.id===batch) && <p className={styles.panel}>This batch was not found.</p>}
     {data?.batches.length === 0 && <p className={styles.panel}>No capture batches received yet.</p>}
    </>}
   </section>
