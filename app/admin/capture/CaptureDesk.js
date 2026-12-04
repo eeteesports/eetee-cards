@@ -8,6 +8,8 @@ const uuid=()=>crypto.randomUUID()
 async function api(action,data){const r=await fetch('/api/admin/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...data}),signal:AbortSignal.timeout(60000)});let b;try{b=await r.json()}catch{throw Error('Upload interrupted. Retry when connected.')}if(!r.ok)throw Error(r.status===401?'Your login expired. Sign in again, then return here to resume.':b.error||'Upload failed.');return b}
 function base64(bytes){let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s)}
 const SIDES = ['front', 'back']
+// Coordinates measured in portrait on the iPad using the remote tap test.
+const VN11_POSITIONS = [['18.3%', '28.1%'], ['47.7%', '38.2%']]
 
 function Photo({asset, label}) {
  const [preview, setPreview] = useState(null)
@@ -51,6 +53,7 @@ export default function CaptureDesk(){
  const [session,setSession]=useState(null),[loaded,setLoaded]=useState(false),[name,setName]=useState(''),[hints,setHints]=useState(''),[error,setError]=useState(''),[progress,setProgress]=useState(''),[camera,setCamera]=useState(false),[resolution,setResolution]=useState(''),[busy,setBusy]=useState(false),[target,setTarget]=useState(null)
  const current=useRef(null),video=useRef(null),stream=useRef(null),uploading=useRef(false),mutating=useRef(false)
  const [reviewOpen,setReviewOpen]=useState(false)
+ const [vn11Enabled,setVn11Enabled]=useState(false)
  const picker=useRef(null), shutter=useRef(null), remotePrompt=useRef(null)
  const configuringRemote=useRef(false), lastRemotePress=useRef(-Infinity), cameraRequest=useRef(null)
  const [remoteKey,setRemoteKey]=useState(''),[learning,setLearning]=useState(false)
@@ -333,6 +336,15 @@ export default function CaptureDesk(){
   target ? `Retake the ${next.side}` : next.side === 'back' ? 'Front saved. Flip to the back.' : 'Capture the front'
  const readyToRetake = !busy && !session?.finishPending
  const remoteKeyLabel = remoteKey === ' ' ? 'Space' : remoteKey
+ const canCapture = camera && !busy && !session?.finishPending && !atLimit
+ function captureFromVn11() {
+  const now = performance.now()
+  if (!canCapture || now - lastRemotePress.current < 250) return
+  lastRemotePress.current = now
+  capture()
+ }
+
+ const batchSummary = <div className={styles.summary}><div><small>SESSION</small><h2>{session?.name}</h2></div><strong>{pairedCount} complete {pairedCount === 1 ? 'card' : 'cards'} <span> / </span> {received} of {photos.length} images received</strong><span className={styles.badge}>{session?.finished?'Ready for intake':session?.finishPending?'Confirming receipt':'Capturing'}</span></div>
 
  return <section className={styles.desk}><header className={styles.heading}><div><h1>Capture</h1><p>Start a batch with your scanner, camera, or existing photos.</p></div><div className={styles.headingLinks} id="recent-batches"><a href="/admin/processing">View batch processing</a></div></header>
  {!loaded?<p>Opening saved captures…</p>:!session?<div className={styles.start}><h2>Start a capture session</h2><label>Session name<input value={name} maxLength={120} onChange={e=>setName(e.target.value)} placeholder="2026 Heritage · new arrivals"/></label><label>Set hints or notes <small>optional</small><textarea value={hints} maxLength={2000} onChange={e=>setHints(e.target.value)} placeholder="Anything useful for identifying these cards"/></label><div className={styles.captureMethods}><button className={styles.primary} disabled={busy} onClick={start}>Live camera</button>
@@ -340,14 +352,10 @@ export default function CaptureDesk(){
  <button disabled={busy} onClick={()=>picker.current.click()}>Select existing photos</button><a href="/admin/scan">fi-7160 scanner <small>via eetee Scan on Mac</small></a></div>
  <p>Choose both sides of each card. Numbered Camera photos are paired by filename. For other photos, select in front/back order.</p>
  {busy && <p role="status">{progress}</p>}</div>:<>
- <div className={styles.summary}><div><small>SESSION</small><h2>{session.name}</h2></div><strong>{pairedCount} complete {pairedCount === 1 ? 'card' : 'cards'} <span> / </span> {received} of {photos.length} images received</strong><span className={styles.badge}>{session.finished?'Ready for intake':session.finishPending?'Confirming receipt':'Capturing'}</span></div>
- {!session.finished && !session.finishPending && !cards.length && <>
-  <input ref={picker} type="file" accept="image/*" multiple hidden onChange={importPhotos}/>
-  <button className={styles.primary} disabled={busy} onClick={()=>picker.current.click()}>Select photos to upload</button>
- </>}
+ {session.finished && batchSummary}
  {session.finished?<div className={styles.success}><h2>Safely received ✓</h2><p>{cards.length} cards · {photos.length} images. Your session is ready for intake. Identification and valuation have not run yet.</p><a href="/admin/processing">View batch processing</a> <button className={styles.primary} onClick={async()=>{await localDelete('active');current.current=null;setSession(null);setReviewOpen(false);setProgress('');setName('');setHints('')}}>Capture another session</button></div>:<div className={styles.captureGrid}>
   <div className={styles.cameraPanel}>
-   <div className={styles.viewfinder}>
+   <div className={styles.viewfinder} style={{maxWidth:'72svh',marginInline:'auto'}}>
     <video ref={video} playsInline muted autoPlay/>
     <div className={styles.guide} aria-hidden="true"/>
     {!camera && <div className={styles.cameraPrompt}>
@@ -360,6 +368,24 @@ export default function CaptureDesk(){
     <button ref={shutter} className={styles.shutter} disabled={!camera || busy || session.finishPending || atLimit} onClick={() => {clearLearning();capture()}}>Take {next.side} photo</button>
     {target && <button disabled={busy} onClick={() => setTarget(null)}>Cancel retake</button>}
    </div>
+   <style>{'@media (orientation: landscape) { .vn11-capture-target, .vn11-capture-toggle { display: none; } }'}</style>
+   {camera && !session.finishPending && <div className={styles.cameraTools}>
+    <button type="button" className="vn11-capture-toggle" aria-pressed={vn11Enabled} onClick={() => {
+     clearLearning()
+     setVn11Enabled(!vn11Enabled)
+     if (!vn11Enabled) window.scrollTo(0,0)
+    }}>{vn11Enabled ? 'Turn off VN11 remote' : 'Use VN11 remote'}</button>
+   </div>}
+   {vn11Enabled && camera && !session.finishPending && VN11_POSITIONS.map(([left,top]) => (
+    <button key={left} type="button" className="vn11-capture-target" aria-label="Take photo with VN11"
+     disabled={!canCapture} onClick={captureFromVn11}
+     onPointerDown={event => {if (event.pointerType === 'touch') captureFromVn11()}}
+     style={{position:'fixed',zIndex:100,left,top,transform:'translate(-50%, -50%)',
+      width:52,height:52,padding:0,borderRadius:'50%',border:'2px solid #d9f49c',
+      background:'#10251e',color:'#d9f49c',touchAction:'manipulation'}}>
+     <span aria-hidden="true">●</span>
+    </button>
+   ))}
    {!session.finishPending && <div className={styles.captureTray}>
     {!atLimit && <section className={styles.activePair}>
      <h3>Card {activeIndex + 1}{target ? ' · Retake' : ''}</h3>
@@ -389,6 +415,12 @@ export default function CaptureDesk(){
    <button className={styles.primary} disabled={!complete || busy || voice.pending} onClick={() => finish()}>Finish session</button>
    {session.finishPending&&<button disabled={!complete||busy||voice.pending} onClick={()=>finish(true)}>Finish with photos only</button>}
   </aside>
+ </div>}
+ {!session.finished && <div style={{marginTop:16}}>{batchSummary}
+ {!session.finished && !session.finishPending && !cards.length && <>
+  <input ref={picker} type="file" accept="image/*" multiple hidden onChange={importPhotos}/>
+  <button className={styles.primary} disabled={busy} onClick={()=>picker.current.click()}>Select photos to upload</button>
+ </>}
  </div>}
  <div role="status" aria-live="polite" className={styles.status}>{progress}</div>
  {cards.length > 0 && <details className={styles.gallery} open={reviewOpen} onToggle={e => setReviewOpen(e.currentTarget.open)}>
