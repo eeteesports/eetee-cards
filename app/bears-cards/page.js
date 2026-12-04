@@ -14,6 +14,8 @@ export const metadata = {
 const team = 'Chicago Bears'
 const recoveredLot = 'chicago-bears-01'
 const soldLot = 'chicago-bears-02'
+// 2026 Topps Holiday Football Zavion Thomas #167 base, assigned to Bundle #1.
+const bundleOneAddition = '1df81fb3681ceb01'
 const isBears = card => card.teams?.some(name => name.trim().toLowerCase() === 'chicago bears')
 const currency = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 2})
 const price = cents => currency.format(cents / 100)
@@ -79,7 +81,7 @@ async function bearsInventory() {
       id, player: card.player, year: card.year, brand: card.brand, set: card.set, number: card.number,
       family: card.family, parallel: card.parallel, rookie: card.rookie === true,
       front: original?.front, cents, ebay: ebay?.[1],
-      lot: assigned?.lot === recoveredLot ? recoveredLot : null,
+      lot: assigned?.lot === recoveredLot || id === bundleOneAddition ? recoveredLot : null,
       thumbnail: !original?.front && copy.images?.front ? [row.source_id, row.copy_id] : null,
     })
   }
@@ -119,7 +121,7 @@ function cardDescription(card) {
 }
 
 function Cards({cards, priced = false}) {
-  return <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4 lg:grid-cols-5">
+  return <ul className={priced ? "grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4 lg:grid-cols-5" : "grid grid-cols-2 gap-3"}>
     {cards.map(card => <li key={card.id} className="flex flex-col overflow-hidden rounded-xl border border-navy-600 bg-navy-800">
       <div className="flex aspect-[4/5] items-center justify-center bg-navy-950 p-2 sm:p-3">
         {card.front ? <img className="h-full w-full object-contain" loading="lazy" decoding="async" src={card.front} alt={card.player + ' card front'} /> : <span className="text-sm text-navy-200">Photo on request</span>}
@@ -178,7 +180,7 @@ export default async function BearsPage() {
         </div>
         <p className="mt-4 max-w-xl text-base text-navy-100">Browse the bundles and singles below. Reply to my Marketplace message or email me to confirm availability and arrange pickup or shipping.</p>
         {inventory && <nav aria-label="On this page" className="mt-5 flex flex-wrap gap-x-5 gap-y-2 font-semibold text-gold-200">
-          {lot.length > 0 && <a href="#team-lot" className="underline underline-offset-4">Team lot</a>}
+          {lot.length > 0 && <a href="#team-lot" className="underline underline-offset-4">Bundle #1</a>}
           {extraBundles.length > 0 && <a href="#bears-bundle-1" className="underline underline-offset-4">More bundles</a>}
           {singles.length > 0 && <a href="#singles" className="underline underline-offset-4">Singles ({singles.length})</a>}
         </nav>}
@@ -187,9 +189,9 @@ export default async function BearsPage() {
     <div className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-8">
       {!inventory && <p>Inventory is temporarily unavailable. <a className="underline" href={choice('Chicago Bears cards', 'Hi Evan, what Bears cards are available?')}>Ask about Bears cards</a>.</p>}
       {inventory && !singles.length && !lot.length && !extraBundles.length && <p>No Bears cards are showing as available right now.</p>}
-      <div className="grid items-start gap-4 lg:grid-cols-2">
-        <Bundle cards={lot} title="Chicago Bears Team Lot" anchor="team-lot" featured={['Caleb Williams', 'Rome Odunze', 'Colston Loveland']} />
-        {extraBundles.map((cards, index) => <Bundle key={index} cards={cards} title={'Bears Bundle ' + (index + 1)} anchor={'bears-bundle-' + (index + 1)} featured={['Brian Urlacher', 'William Perry', 'Colston Loveland']} />)}
+      <div className="grid items-start gap-4 sm:grid-cols-3">
+        <Bundle cards={lot} title="Bears Bundle #1" anchor="team-lot" featured={['Caleb Williams', 'Rome Odunze', 'Colston Loveland']} />
+        {extraBundles.map((cards, index) => <Bundle key={index} cards={cards} title={cards.length < bundleSize ? 'Bears Mini-Bundle' : 'Bears Bundle #' + (index + 2)} anchor={'bears-bundle-' + (index + 1)} featured={['Brian Urlacher', 'William Perry', 'Colston Loveland']} />)}
       </div>
       {singles.length > 0 && <section id="singles" className="scroll-mt-6">
         <h2 className="mb-4 font-display text-2xl font-bold">Priced singles</h2>
