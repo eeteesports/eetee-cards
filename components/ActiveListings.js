@@ -28,10 +28,10 @@ export default function ActiveListings() {
      <button disabled={loading} onClick={refresh}>{loading ? 'Refreshing…' : 'Refresh'}</button>
     </div>
    </header>
-   <ActiveOrders view={view} onView={setView}/>
    <nav className={styles.sellerTabs} aria-label="Seller workspace">
     {[['listings','Listings'],['orders','Orders'],['shipping','To ship']].map(([id,label])=><button key={id} aria-pressed={view===id} onClick={()=>setView(id)}>{label}</button>)}
    </nav>
+   <ActiveOrders view={view} onView={setView}/>
    {view==='listings'&&<>
    {error && <p role="alert" className={styles.error}>{error}</p>}
    {!data && loading && <p role="status">Loading active listings…</p>}

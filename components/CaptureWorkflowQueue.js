@@ -76,7 +76,7 @@ export default function CaptureWorkflowQueue({mode, batch = ''}) {
   <section className={styles.page}>
    <header className={styles.heading}>
     <div><h1>{flagged ? 'Flags' : 'Batches'}</h1>
-     <p>{flagged ? 'Resolve photo, pairing, and identification issues.' : 'Track finished web capture batches from receipt through inventory and pricing.'}</p>
+     <p>{flagged ? 'Resolve photo, pairing, and identification issues.' : 'Open a batch to see its cards and processing progress.'}</p>
     </div>
     <div className={styles.actions}>
      <Link href={flagged ? '/admin/ready' : '/admin/scan'}>{flagged ? 'Go to Ready' : 'Capture cards'}</Link>
@@ -111,6 +111,13 @@ export default function CaptureWorkflowQueue({mode, batch = ''}) {
     {batch && <BatchCards cards={data?.detail}/>}
     {batch && data && !data.batches.some(item=>item.id===batch) && <p className={styles.panel}>This batch was not found.</p>}
     {data?.batches.length === 0 && <p className={styles.panel}>No capture batches received yet.</p>}
+    {!batch && data?.inventoryBatches.length>0 && <section className={styles.batchCards}>
+     <h2>Inventory batches</h2>
+     <div className={styles.batchCardGrid}>{data.inventoryBatches.map(item=><article key={item.name} className={styles.panel}>
+      <h3><Link className={styles.inlineAction} href={'/admin/inventory?'+new URLSearchParams({batchName:item.name})}>{item.name}</Link></h3>
+      <span className={styles.note}>{item.cards} {item.cards===1?'card':'cards'}</span>
+     </article>)}</div>
+    </section>}
    </>}
   </section>
  )
