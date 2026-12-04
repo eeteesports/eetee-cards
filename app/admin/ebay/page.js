@@ -1,2 +1,1 @@
-import EbayReviewQueue from '@/components/EbayReviewQueue'
-export default function EbayReviewPage(){return <EbayReviewQueue/>}
+export {default} from '../list/page'

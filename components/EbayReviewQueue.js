@@ -1,16 +1,185 @@
 'use client'
-import {useState,useEffect,useCallback,useRef} from 'react'
+
+import {useState, useEffect, useCallback, useRef} from 'react'
+import Link from 'next/link'
+import {useRouter} from 'next/navigation'
 import Composer from './ListingComposer'
 import styles from './EbayReviewQueue.module.css'
-export default function EbayReviewQueue(){
- const [cards,setCards]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[search,setSearch]=useState(''),[filter,setFilter]=useState('unlisted'),[selected,setSelected]=useState(null),[switching,setSwitching]=useState(false)
- const [batch,setBatch]=useState('')
- const editor=useRef(null)
- const load=useCallback(async()=>{try{const r=await fetch('/api/admin/ebay-queue',{cache:'no-store'}),d=await r.json();if(!r.ok)throw Error(d.error);setCards(d.cards);setSelected(current=>current||d.cards.find(c=>c.id===new URLSearchParams(window.location.search).get('card'))?.id||d.cards.find(c=>(!new URLSearchParams(window.location.search).get('batch')||c.batchId===new URLSearchParams(window.location.search).get('batch'))&&!['blocked','published','publishing','uncertain'].includes(c.status))?.id||d.cards[0]?.id||null);setError('')}catch(e){setError(e.message)}finally{setLoading(false)}},[])
- useEffect(()=>{const params=new URLSearchParams(window.location.search);setSearch(params.get('q')||'');setBatch(params.get('batch')||'');load();window.addEventListener('eetee-card-updated',load);return()=>window.removeEventListener('eetee-card-updated',load)},[load])
- const unlisted=c=>!['published','publishing','uncertain','blocked'].includes(c.status)
- const shown=cards.filter(c=>(!batch||c.batchId===batch)&&(filter==='all'||filter==='unlisted'&&unlisted(c)||filter==='verified'&&c.status==='verified'||filter==='listed'&&c.status==='published'||filter==='blocked'&&['blocked','uncertain','publishing'].includes(c.status))&&search.toLowerCase().split(/\s+/).filter(Boolean).every(word=>[c.player,c.year,c.set,c.parallel,c.number,c.serial,c.batch].join(' ').toLowerCase().includes(word)))
- const tabs=[['unlisted','To list',cards.filter(unlisted).length],['verified','Fee review',cards.filter(c=>c.status==='verified').length],['listed','Listed',cards.filter(c=>c.status==='published').length],['blocked','Attention',cards.filter(c=>['blocked','uncertain','publishing'].includes(c.status)).length],['all','All',cards.length]]
- async function select(id){if(id===selected)return;setSwitching(true);try{await editor.current?.flush();setSelected(id);window.scrollTo({top:0,behavior:'instant'});setError('')}catch(e){setError('Could not save your edits. '+e.message)}finally{setSwitching(false)}}
- return <section className={styles.page}><header><div><p className={styles.kicker}>LIST · EBAY</p><h1>Review, confirm, list.</h1><p>Batch recommendations and site asking prices · Draft edits save as you work</p></div><button onClick={load}>Refresh</button></header><div className={styles.workspace}><aside className={styles.sidebar}><nav aria-label="Listing queue filters" className={styles.tabs}>{tabs.map(([id,label,n])=><button key={id} aria-pressed={filter===id} onClick={()=>setFilter(id)}>{label} <span>{n}</span></button>)}</nav><label className={styles.search}>Find a card<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Player, set, parallel, number"/></label>{loading&&<p role="status">Loading cards…</p>}<p className={styles.count}>{shown.length} cards</p><div className={styles.cards}>{shown.map(c=><button key={c.id} className={styles.card} aria-pressed={selected===c.id} disabled={switching} onClick={()=>select(c.id)}><img src={c.front} alt="" loading="lazy"/><span><strong>{c.player}</strong><small>{c.year} {c.set} · #{c.number}</small><small>{c.parallel||'Base / finish to review'}{c.serial?' · '+c.serial:''}</small><b>${c.price.toFixed(2)}</b><em>{c.status==='verified'?'Ready for fee review':c.status==='published'?'Listed':c.status==='draft'?'Draft saved':c.status==='needs_review'?'To review':c.status}</em></span></button>)}</div>{!loading&&!shown.length&&<p>No cards in this view.</p>}</aside><main className={styles.review}>{error&&<p role="alert" className={styles.error}>{error}</p>}{selected?<Composer ref={editor} key={selected} cardId={selected} onUpdated={load}/>:<p>Select a card to begin.</p>}</main></div></section>
+
+const needsAttention = card => ['blocked', 'uncertain', 'publishing'].includes(card.status)
+const toList = card => card.status !== 'published' && !needsAttention(card)
+const reviewed = card => card.status === 'verified'
+const listed = card => card.status === 'published'
+const filters = [
+ ['unlisted', 'To review', toList],
+ ['verified', 'Fee review', reviewed],
+ ['listed', 'Listed', listed],
+ ['blocked', 'Attention', needsAttention],
+ ['all', 'All', () => true]
+]
+const statusLabels = {
+ verified: 'Ready for fee review',
+ published: 'Listed',
+ draft: 'Draft saved',
+ needs_review: 'To review',
+ blocked: 'Needs attention',
+ uncertain: 'Check listing status',
+ publishing: 'Publishing'
+}
+
+export default function EbayReviewQueue({query}) {
+ const {batch, card, q} = query
+ const [cards, setCards] = useState([])
+ const [loading, setLoading] = useState(true)
+ const [error, setError] = useState('')
+ const [search, setSearch] = useState(q)
+ const [filter, setFilter] = useState(card ? 'all' : 'unlisted')
+ const [selected, setSelected] = useState()
+ const [switching, setSwitching] = useState(false)
+ const [pendingBatch, setPendingBatch] = useState(null)
+ const editor = useRef(null)
+ const router = useRouter()
+
+ const load = useCallback(async () => {
+  try {
+   const response = await fetch('/api/admin/ebay-queue', {cache: 'no-store'})
+   const data = await response.json()
+   if (!response.ok) throw Error(data.error)
+
+   const scoped = batch ? data.cards.filter(item => item.batchId === batch) : data.cards
+   const terms = q.toLowerCase().split(/\s+/).filter(Boolean)
+   const firstMatch = scoped.find(item => toList(item) && matchesSearch(item, terms))
+   setCards(data.cards)
+   setSelected(current => current === null ? null : (
+    scoped.find(item => item.id === current)?.id ||
+    scoped.find(item => item.id === card)?.id ||
+    firstMatch?.id ||
+    null
+   ))
+   setError('')
+  } catch (err) {
+   setError(err.message)
+  } finally {
+   setLoading(false)
+  }
+ }, [batch, card, q])
+
+ useEffect(() => {
+  load()
+  window.addEventListener('eetee-card-updated', load)
+  return () => window.removeEventListener('eetee-card-updated', load)
+ }, [load])
+
+ const batches = new Map(cards.filter(item => item.batchId).map(item => [item.batchId, item.batch || 'Capture batch']))
+ const batchName = batches.get(batch)
+ const scoped = batch ? cards.filter(item => item.batchId === batch) : cards
+ const [, , matchesFilter] = filters.find(([id]) => id === filter)
+ const terms = search.toLowerCase().split(/\s+/).filter(Boolean)
+ const shown = scoped.filter(item => matchesFilter(item) && matchesSearch(item, terms))
+
+ async function flushEdits(action) {
+  setSwitching(true)
+  try {
+   await editor.current?.flush()
+   action()
+   setError('')
+  } catch (err) {
+   setError('Could not save your edits. ' + err.message)
+  } finally {
+   setSwitching(false)
+  }
+ }
+
+ function select(id) {
+  if (id === selected) return
+  flushEdits(() => {
+   setSelected(id)
+   window.scrollTo({top: 0, behavior: 'instant'})
+  })
+ }
+
+ function selectFilter(id, match) {
+  if (id === filter) return
+  const candidates = scoped.filter(item => match(item) && matchesSearch(item, terms))
+  if (candidates.some(item => item.id === selected)) {
+   setFilter(id)
+   return
+  }
+  flushEdits(() => {
+   setFilter(id)
+   setSelected(candidates[0]?.id ?? null)
+  })
+ }
+
+ function selectBatch(id) {
+  flushEdits(() => {
+   setPendingBatch(id)
+   router.push(id ? '/admin/list?batch=' + encodeURIComponent(id) : '/admin/list')
+  })
+ }
+
+ return (
+  <section className={styles.page}>
+   <header>
+    <div>
+     <h1>Price &amp; List</h1>
+     {batchName && <p className={styles.batchName}>{batchName}</p>}
+     <p>Review the card and asking price, check eBay fees, then publish.</p>
+    </div>
+    <div className={styles.headerActions}>
+     <Link href="/admin/capture#recent-batches">Recent batches</Link>
+     <button onClick={load}>Refresh</button>
+    </div>
+   </header>
+   <div className={styles.workspace}>
+    <aside className={styles.sidebar}>
+     <label className={styles.search}>
+      Capture batch
+      <select value={pendingBatch ?? batch} onChange={event => selectBatch(event.target.value)} disabled={loading || switching || pendingBatch !== null}>
+       <option value="">All batches &amp; inventory</option>
+       {batch && !batchName && <option value={batch}>Selected capture batch</option>}
+       {[...batches].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select>
+     </label>
+     <nav aria-label="Listing queue filters" className={styles.tabs}>
+      {filters.map(([id, label, match]) => (
+       <button key={id} aria-pressed={filter === id} disabled={switching || pendingBatch !== null} onClick={() => selectFilter(id, match)}>
+        {label} <span>{scoped.filter(match).length}</span>
+       </button>
+      ))}
+     </nav>
+     <label className={styles.search}>
+      Find a card
+      <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Player, set, parallel, number"/>
+     </label>
+     {loading && <p role="status">Loading cards…</p>}
+     <p className={styles.count}>{shown.length} {shown.length === 1 ? 'card' : 'cards'}</p>
+     <div className={styles.cards}>
+      {shown.map(item => (
+       <button key={item.id} className={styles.card} aria-pressed={selected === item.id} disabled={switching || pendingBatch !== null} onClick={() => select(item.id)}>
+        <img src={item.front} alt="" loading="lazy"/>
+        <span>
+         <strong>{item.player}</strong>
+         <small>{item.year} {item.set} · #{item.number}</small>
+         <small>{item.parallel || 'Base / finish to review'}{item.serial ? ' · ' + item.serial : ''}</small>
+         <b>${item.price.toFixed(2)}</b>
+         <em>{statusLabels[item.status] || item.status}</em>
+        </span>
+       </button>
+      ))}
+     </div>
+     {!loading && !shown.length && <p>No cards in this view.</p>}
+    </aside>
+    <div className={styles.review}>
+     {error && <p role="alert" className={styles.error}>{error}</p>}
+     {selected ? <Composer ref={editor} key={selected} cardId={selected} onUpdated={load}/> : !loading && shown.length > 0 && <p>Select a card to begin.</p>}
+    </div>
+   </div>
+  </section>
+ )
+}
+
+function matchesSearch(card, terms) {
+ const details = [card.player, card.year, card.set, card.parallel, card.number, card.serial, card.batch].join(' ').toLowerCase()
+ return terms.every(word => details.includes(word))
 }

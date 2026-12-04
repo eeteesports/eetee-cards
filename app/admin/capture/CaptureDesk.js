@@ -338,7 +338,7 @@ export default function CaptureDesk(){
  const readyToRetake = !busy && !session?.finishPending
  const remoteKeyLabel = remoteKey === ' ' ? 'Space' : remoteKey
 
- return <section className={styles.desk}><header className={styles.heading}><div><h1>Capture cards</h1><p>Photograph each card front, then back.</p></div><a href="/admin/inventory">Back to inventory ↗</a></header>
+ return <section className={styles.desk}><header className={styles.heading}><div><h1>Capture cards</h1><p>Photograph each card front, then back.</p></div><div className={styles.headingLinks}><a href="#recent-batches">Recent batches</a><a href="/admin/scan">Mac scanner</a></div></header>
  {!loaded?<p>Opening saved captures…</p>:!session?<div className={styles.start}><h2>Start a capture session</h2><label>Session name<input value={name} maxLength={120} onChange={e=>setName(e.target.value)} placeholder="2026 Heritage · new arrivals"/></label><label>Set hints or notes <small>optional</small><textarea value={hints} maxLength={2000} onChange={e=>setHints(e.target.value)} placeholder="Anything useful for identifying these cards"/></label><button className={styles.primary} disabled={busy} onClick={start}>Start camera session</button>
  <input ref={picker} type="file" accept="image/*" multiple hidden onChange={importPhotos}/>
  <button disabled={busy} onClick={()=>picker.current.click()}>Select photos to upload</button>
@@ -406,8 +406,8 @@ export default function CaptureDesk(){
   </article>)}</div>
  </details>}</>}
  {error&&<div role="alert" className={styles.error}>{error}</div>}
- <section className={styles.history}>
-  <h2>Recent batches</h2>
+ <section className={styles.history} id="recent-batches" aria-labelledby="recent-batches-title">
+  <h2 id="recent-batches-title">Recent batches</h2>
   {!history.length&&<p>Your received sessions will appear here.</p>}
   {history.map(batch=>{
    const receipts=batch.intake||[]
@@ -420,7 +420,7 @@ export default function CaptureDesk(){
     <span>{batch.status==='ready'?`${batch.cards.length} cards`:`${batch.received} images received · Not finished`}</span>
     {batch.status==='ready'&&<span>{ready.length} processed · {blocked.length} need attention · {staged.length} processing{batch.pricingResearch>0?' · '+batch.pricingResearch+' in pricing research':''}</span>}
     {(ready.length>0||blocked.length>0)&&<a href={'/admin/inventory?'+query}>Review cards and flags</a>}
-    {ready.length>0&&<a href={'/admin/list?'+query}>Review single-card prices</a>}
+    {ready.length>0&&<a href={'/admin/list?'+query}>Price &amp; list singles</a>}
     <small>{new Date(Number(batch.created_at)).toLocaleString()}</small>
     {blocked.map(item=><small key={item.card_id}>{item.message}</small>)}
    </div>
