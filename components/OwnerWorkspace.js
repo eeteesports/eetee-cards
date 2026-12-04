@@ -4,10 +4,21 @@ import {useSession,signOut} from 'next-auth/react'
 import {usePathname} from 'next/navigation'
 import Link from 'next/link'
 import styles from './OwnerWorkspace.module.css'
-const workflow=[['/admin/capture','▣','Capture'],['/admin/review','✓','Card Review'],['/admin/list','↗','Price & List'],['/admin/bundles','▥','Bundles']]
-const management=[['/admin/inventory','▦','Inventory'],['/admin/analytics','◷','Analytics'],['/admin/collecting','◇','Collecting'],['/admin/buying','⌕','Buying Tools']]
+const workflow=[
+ ['/admin/capture','▣','Capture'],
+ ['/admin/processing','◷','Processing'],
+ ['/admin/flagged','⚑','Flagged'],
+ ['/admin/ready','✓','Ready'],
+ ['/admin/active','↗','Active']
+]
+const management=[['/admin/inventory','▦','Inventory'],['/admin/bundles','▥','Bundles'],['/admin/analytics','◷','Analytics'],['/admin/collecting','◇','Collecting'],['/admin/buying','⌕','Buying Tools']]
 const modules=[...workflow,...management]
-const modulePath=path=>path==='/admin/scan'?'/admin/capture':path.startsWith('/admin/ebay')?'/admin/list':path.startsWith('/admin/image-')||path.startsWith('/admin/card-tasks')?'/admin/review':modules.find(([href])=>path===href||path.startsWith(href+'/'))?.[0]
+function modulePath(path){
+ if(path==='/admin/scan')return '/admin/capture'
+ if(['/admin/ebay','/admin/list'].includes(path))return '/admin/ready'
+ if(['/admin/review','/admin/card-tasks','/admin/image-reviews','/admin/image-audit'].includes(path))return '/admin/flagged'
+ return modules.find(([href])=>path===href||path.startsWith(href+'/'))?.[0]
+}
 export default function OwnerWorkspace({children}){
  const {status}=useSession(),pathname=usePathname(),lastResult=useRef(null)
  useEffect(()=>{

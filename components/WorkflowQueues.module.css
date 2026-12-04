@@ -1,0 +1,31 @@
+.page{max-width:1280px;margin:auto;color:#203d33}
+.heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+.heading h1{font-size:34px;line-height:1.2;margin:0 0 8px;font-weight:750}
+.heading p,.note{color:#4e685c;font-size:14px}
+.actions,.tools{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.actions a,.tools a,.inlineAction{color:#176b50;text-decoration:underline;text-underline-offset:3px}
+.page button{border:1px solid #b9cec3;border-radius:8px;padding:8px 12px;background:white;color:#175d46;font-weight:650}
+.page button:disabled{opacity:.6}
+.page :is(a,button,input,select):focus-visible{outline:3px solid #916035;outline-offset:2px}
+.rows{display:grid;gap:12px}
+.panel{background:white;border:1px solid #d5e2d9;border-radius:12px;padding:16px 18px}
+.panel h2{font-weight:750;font-size:18px}
+.panel p{margin:5px 0}
+.batchHeader{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px;margin:14px 0}
+.metrics>div{background:#eff5f0;padding:8px 10px;border-radius:6px}
+.metrics dt{font-size:12px;color:#436355}
+.metrics dd{font-size:20px;font-weight:750}
+.error{color:#8c3d22;background:#fff2ec;padding:10px;border-radius:8px;margin-bottom:10px}
+.tools{margin:20px 0}
+.issue{display:flex;align-items:flex-start;gap:18px;flex-wrap:wrap}
+.issuePhotos{display:flex;gap:8px}
+.issuePhotos img,.thumbnail{width:60px;height:82px;object-fit:contain;background:#edf3ee;border-radius:5px}
+.listings{display:grid;gap:8px}
+.listing{display:grid;grid-template-columns:60px minmax(150px,1fr) minmax(80px,145px) minmax(100px,160px);align-items:center;gap:14px}
+.listing a{color:#176b50;text-decoration:underline;text-underline-offset:3px;font-weight:650}
+.listing small{display:block;color:#4e685c}
+.fields{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px}
+.fields label{display:grid;gap:5px;font-size:13px}
+.fields :is(input,select){background:white;border:1px solid #b9cec3;border-radius:8px;padding:8px;max-width:100%}
+@media(max-width:650px){.listing{grid-template-columns:48px minmax(0,1fr) auto;gap:9px}.thumbnail{width:48px;height:62px}.listing .ending{grid-column:2 / -1}.panel{padding:12px}.heading h1{font-size:28px}}

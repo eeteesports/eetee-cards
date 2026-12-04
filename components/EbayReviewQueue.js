@@ -9,11 +9,10 @@ import styles from './EbayReviewQueue.module.css'
 const needsAttention = card => ['blocked', 'uncertain', 'publishing'].includes(card.status)
 const toList = card => card.status !== 'published' && !needsAttention(card)
 const reviewed = card => card.status === 'verified'
-const listed = card => card.status === 'published'
 const filters = [
  ['unlisted', 'To review', toList],
+ ['price', 'Needs price', item => toList(item) && item.price == null],
  ['verified', 'Fee review', reviewed],
- ['listed', 'Listed', listed],
  ['blocked', 'Attention', needsAttention],
  ['all', 'All', () => true]
 ]
@@ -46,7 +45,7 @@ export default function EbayReviewQueue({query}) {
    const data = await response.json()
    if (!response.ok) throw Error(data.error)
 
-   const scoped = batch ? data.cards.filter(item => item.batchId === batch) : data.cards
+   const scoped = data.cards.filter(item => (item.status !== 'published' || item.id === card) && (!batch || item.batchId === batch))
    const terms = q.toLowerCase().split(/\s+/).filter(Boolean)
    const firstMatch = scoped.find(item => toList(item) && matchesSearch(item, terms))
    setCards(data.cards)
@@ -72,7 +71,7 @@ export default function EbayReviewQueue({query}) {
 
  const batches = new Map(cards.filter(item => item.batchId).map(item => [item.batchId, item.batch || 'Capture batch']))
  const batchName = batches.get(batch)
- const scoped = batch ? cards.filter(item => item.batchId === batch) : cards
+ const scoped = cards.filter(item => (item.status !== 'published' || item.id === card) && (!batch || item.batchId === batch))
  const [, , matchesFilter] = filters.find(([id]) => id === filter)
  const terms = search.toLowerCase().split(/\s+/).filter(Boolean)
  const shown = scoped.filter(item => matchesFilter(item) && matchesSearch(item, terms))
@@ -114,7 +113,7 @@ export default function EbayReviewQueue({query}) {
  function selectBatch(id) {
   flushEdits(() => {
    setPendingBatch(id)
-   router.push(id ? '/admin/list?batch=' + encodeURIComponent(id) : '/admin/list')
+   router.push(id ? '/admin/ready?batch=' + encodeURIComponent(id) : '/admin/ready')
   })
  }
 
@@ -122,12 +121,12 @@ export default function EbayReviewQueue({query}) {
   <section className={styles.page}>
    <header>
     <div>
-     <h1>Price &amp; List</h1>
+     <h1>Ready</h1>
      {batchName && <p className={styles.batchName}>{batchName}</p>}
-     <p>Review the card and asking price, check eBay fees, then publish.</p>
+     <p>Review card attributes and set or confirm the asking price.</p>
     </div>
     <div className={styles.headerActions}>
-     <Link href="/admin/capture#recent-batches">Recent batches</Link>
+     <Link href="/admin/processing">Batch processing</Link>
      <button onClick={load}>Refresh</button>
     </div>
    </header>
@@ -162,7 +161,7 @@ export default function EbayReviewQueue({query}) {
          <strong>{item.player}</strong>
          <small>{item.year} {item.set} · #{item.number}</small>
          <small>{item.parallel || 'Base / finish to review'}{item.serial ? ' · ' + item.serial : ''}</small>
-         <b>${item.price.toFixed(2)}</b>
+         <b>{item.price == null ? 'Needs a price' : '$' + item.price.toFixed(2)}</b>
          <em>{statusLabels[item.status] || item.status}</em>
         </span>
        </button>

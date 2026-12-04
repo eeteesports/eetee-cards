@@ -48,7 +48,7 @@ function CapturePair({card, number, activeSide, canRetake, onRetake}) {
 }
 
 export default function CaptureDesk(){
- const [session,setSession]=useState(null),[loaded,setLoaded]=useState(false),[name,setName]=useState(''),[hints,setHints]=useState(''),[error,setError]=useState(''),[progress,setProgress]=useState(''),[camera,setCamera]=useState(false),[resolution,setResolution]=useState(''),[busy,setBusy]=useState(false),[target,setTarget]=useState(null),[history,setHistory]=useState([])
+ const [session,setSession]=useState(null),[loaded,setLoaded]=useState(false),[name,setName]=useState(''),[hints,setHints]=useState(''),[error,setError]=useState(''),[progress,setProgress]=useState(''),[camera,setCamera]=useState(false),[resolution,setResolution]=useState(''),[busy,setBusy]=useState(false),[target,setTarget]=useState(null)
  const current=useRef(null),video=useRef(null),stream=useRef(null),uploading=useRef(false),mutating=useRef(false)
  const [reviewOpen,setReviewOpen]=useState(false)
  const picker=useRef(null), shutter=useRef(null), remotePrompt=useRef(null)
@@ -64,15 +64,11 @@ export default function CaptureDesk(){
   configuringRemote.current=false
   setLearning(false)
  }
- useEffect(()=>{
-  const timer=setInterval(()=>{if(!document.hidden)refresh()},15000)
-  return ()=>clearInterval(timer)
- },[])
  const voice=useVoiceNotes(session?.id,setError)
  async function save(s){await localPut('active',s);current.current=s;setSession(s)}
- async function refresh(){try{const r=await fetch('/api/admin/capture',{cache:'no-store'});if(r.ok)setHistory((await r.json()).sessions)}catch{}}
+
  const stop=()=>{cameraRequest.current=null;stream.current?.getTracks().forEach(t=>t.stop());stream.current=null;clearLearning();setCamera(false)}
- useEffect(()=>{localGet('active').then(s=>{current.current=s||null;setSession(s||null);setLoaded(true)}).catch(()=>{setError('Local photo storage is unavailable. Use a regular Safari tab and allow website storage.');setLoaded(false)});refresh();return()=>{cameraRequest.current=null;stream.current?.getTracks().forEach(t=>t.stop())}},[])
+ useEffect(()=>{localGet('active').then(s=>{current.current=s||null;setSession(s||null);setLoaded(true)}).catch(()=>{setError('Local photo storage is unavailable. Use a regular Safari tab and allow website storage.');setLoaded(false)});return()=>{cameraRequest.current=null;stream.current?.getTracks().forEach(t=>t.stop())}},[])
  useEffect(()=>{if(loaded&&session&&!session.finished)upload();const resume=()=>{if(!document.hidden)upload()};window.addEventListener('online',resume);document.addEventListener('visibilitychange',resume);const timer=setInterval(resume,15000);return()=>{window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume);clearInterval(timer)}},[loaded,session?.id])
  useEffect(()=>{const warn=e=>{if(current.current&&!current.current.finished){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[])
  async function start(){if(mutating.current)return;mutating.current=true;setBusy(true);setError('');try{await save({id:uuid(),name:name.trim()||'Cards · '+new Date().toLocaleDateString(),hints,cards:[],finished:false});navigator.storage?.persist?.().catch(()=>{});await upload()}catch(e){setError(e.message)}finally{mutating.current=false;setBusy(false)}}
@@ -271,7 +267,7 @@ export default function CaptureDesk(){
     // Re-read inside the mutation lock: a capture/retake may have arrived during upload.
     while(mutating.current)await new Promise(r=>setTimeout(r,25));mutating.current=true
     try{const latest=current.current;await save({...latest,cards:latest.cards.map(c=>({...c,...Object.fromEntries(['front','back'].filter(side=>c[side]?.id===a.id).map(side=>[side,{...c[side],received:true}]))}))})}finally{mutating.current=false}
-   }setProgress('All captured images received.');refresh()
+   }setProgress('All captured images received.')
   }catch(e){setProgress('Upload paused · local photos retained');setError(e.message)}finally{uploading.current=false}
  }
  async function finish(imagesOnly=false){if(mutating.current)return;if(uploading.current){setError('Image uploads are still finishing. Try Finish session again once they are received.');return}mutating.current=true;setBusy(true);setError('');try{const s=current.current;if(!s.cards.length||s.cards.some(c=>!c.front?.received||!c.back?.received))throw Error('Capture both sides and wait for every image to be received.');await save({...s,finishPending:true})
@@ -322,7 +318,7 @@ export default function CaptureDesk(){
     }
    }
    setProgress('Confirming the batch receipt…')
-   const r=await api('finish',{id:s.id,clips:uploads,cards:s.cards.map(c=>({id:c.id,front:c.front.id,back:c.back.id,frontAt:c.front.capturedAt,backAt:c.back.capturedAt}))});await save({...s,finished:true,receipt:r});stop();setProgress(imagesOnly?'Photos received. The recording is still saved on this iPad.':'All images received · ready for intake.');refresh();for(const clip of clips)for(let part=0;part<clip.parts;part++)await localDelete(clip.id+':'+part);if(!imagesOnly)await localDelete('voice:'+s.id);for(const c of s.cards)for(const side of ['front','back'])await localDelete('asset:'+c[side].id)}catch(e){setProgress('Batch completion paused. Saved photos are retained.');setError('Try Finish session again, or finish with photos only to keep the batch moving. '+e.message)}finally{mutating.current=false;setBusy(false)}}
+   const r=await api('finish',{id:s.id,clips:uploads,cards:s.cards.map(c=>({id:c.id,front:c.front.id,back:c.back.id,frontAt:c.front.capturedAt,backAt:c.back.capturedAt}))});await save({...s,finished:true,receipt:r});stop();setProgress(imagesOnly?'Photos received. The recording is still saved on this iPad.':'All images received · ready for intake.');for(const clip of clips)for(let part=0;part<clip.parts;part++)await localDelete(clip.id+':'+part);if(!imagesOnly)await localDelete('voice:'+s.id);for(const c of s.cards)for(const side of ['front','back'])await localDelete('asset:'+c[side].id)}catch(e){setProgress('Batch completion paused. Saved photos are retained.');setError('Try Finish session again, or finish with photos only to keep the batch moving. '+e.message)}finally{mutating.current=false;setBusy(false)}}
  const cards = session?.cards || []
  const photos = cards.flatMap(c => [c.front,c.back]).filter(Boolean)
  const received = photos.filter(a => a.received).length
@@ -338,10 +334,10 @@ export default function CaptureDesk(){
  const readyToRetake = !busy && !session?.finishPending
  const remoteKeyLabel = remoteKey === ' ' ? 'Space' : remoteKey
 
- return <section className={styles.desk}><header className={styles.heading}><div><h1>Capture cards</h1><p>Photograph each card front, then back.</p></div><div className={styles.headingLinks}><a href="#recent-batches">Recent batches</a><a href="/admin/scan">Mac scanner</a></div></header>
- {!loaded?<p>Opening saved captures…</p>:!session?<div className={styles.start}><h2>Start a capture session</h2><label>Session name<input value={name} maxLength={120} onChange={e=>setName(e.target.value)} placeholder="2026 Heritage · new arrivals"/></label><label>Set hints or notes <small>optional</small><textarea value={hints} maxLength={2000} onChange={e=>setHints(e.target.value)} placeholder="Anything useful for identifying these cards"/></label><button className={styles.primary} disabled={busy} onClick={start}>Start camera session</button>
+ return <section className={styles.desk}><header className={styles.heading}><div><h1>Capture</h1><p>Start a batch with your scanner, camera, or existing photos.</p></div><div className={styles.headingLinks} id="recent-batches"><a href="/admin/processing">View batch processing</a></div></header>
+ {!loaded?<p>Opening saved captures…</p>:!session?<div className={styles.start}><h2>Start a capture session</h2><label>Session name<input value={name} maxLength={120} onChange={e=>setName(e.target.value)} placeholder="2026 Heritage · new arrivals"/></label><label>Set hints or notes <small>optional</small><textarea value={hints} maxLength={2000} onChange={e=>setHints(e.target.value)} placeholder="Anything useful for identifying these cards"/></label><div className={styles.captureMethods}><button className={styles.primary} disabled={busy} onClick={start}>Live camera</button>
  <input ref={picker} type="file" accept="image/*" multiple hidden onChange={importPhotos}/>
- <button disabled={busy} onClick={()=>picker.current.click()}>Select photos to upload</button>
+ <button disabled={busy} onClick={()=>picker.current.click()}>Select existing photos</button><a href="/admin/scan">fi-7160 scanner <small>via eetee Scan on Mac</small></a></div>
  <p>Choose both sides of each card. Numbered Camera photos are paired by filename. For other photos, select in front/back order.</p>
  {busy && <p role="status">{progress}</p>}</div>:<>
  <div className={styles.summary}><div><small>SESSION</small><h2>{session.name}</h2></div><strong>{pairedCount} complete {pairedCount === 1 ? 'card' : 'cards'} <span> / </span> {received} of {photos.length} images received</strong><span className={styles.badge}>{session.finished?'Ready for intake':session.finishPending?'Confirming receipt':'Capturing'}</span></div>
@@ -349,7 +345,7 @@ export default function CaptureDesk(){
   <input ref={picker} type="file" accept="image/*" multiple hidden onChange={importPhotos}/>
   <button className={styles.primary} disabled={busy} onClick={()=>picker.current.click()}>Select photos to upload</button>
  </>}
- {session.finished?<div className={styles.success}><h2>Safely received ✓</h2><p>{cards.length} cards · {photos.length} images. Your session is ready for intake. Identification and valuation have not run yet.</p><button className={styles.primary} onClick={async()=>{await localDelete('active');current.current=null;setSession(null);setReviewOpen(false);setProgress('');setName('');setHints('')}}>Capture another session</button></div>:<div className={styles.captureGrid}>
+ {session.finished?<div className={styles.success}><h2>Safely received ✓</h2><p>{cards.length} cards · {photos.length} images. Your session is ready for intake. Identification and valuation have not run yet.</p><a href="/admin/processing">View batch processing</a> <button className={styles.primary} onClick={async()=>{await localDelete('active');current.current=null;setSession(null);setReviewOpen(false);setProgress('');setName('');setHints('')}}>Capture another session</button></div>:<div className={styles.captureGrid}>
   <div className={styles.cameraPanel}>
    <div className={styles.viewfinder}>
     <video ref={video} playsInline muted autoPlay/>
@@ -406,24 +402,5 @@ export default function CaptureDesk(){
   </article>)}</div>
  </details>}</>}
  {error&&<div role="alert" className={styles.error}>{error}</div>}
- <section className={styles.history} id="recent-batches" aria-labelledby="recent-batches-title">
-  <h2 id="recent-batches-title">Recent batches</h2>
-  {!history.length&&<p>Your received sessions will appear here.</p>}
-  {history.map(batch=>{
-   const receipts=batch.intake||[]
-   const ready=receipts.filter(item=>['imported','linked_existing'].includes(item.status))
-   const blocked=receipts.filter(item=>item.status==='blocked')
-   const staged=receipts.filter(item=>item.status==='staged')
-   const query=batch.hasReview?'batch='+encodeURIComponent(batch.id):'q='+encodeURIComponent(batch.name)
-   return <div key={batch.id}>
-    <strong>{batch.name}</strong>
-    <span>{batch.status==='ready'?`${batch.cards.length} cards`:`${batch.received} images received · Not finished`}</span>
-    {batch.status==='ready'&&<span>{ready.length} processed · {blocked.length} need attention · {staged.length} processing{batch.pricingResearch>0?' · '+batch.pricingResearch+' in pricing research':''}</span>}
-    {(ready.length>0||blocked.length>0)&&<a href={'/admin/inventory?'+query}>Review cards and flags</a>}
-    {ready.length>0&&<a href={'/admin/list?'+query}>Price &amp; list singles</a>}
-    <small>{new Date(Number(batch.created_at)).toLocaleString()}</small>
-    {blocked.map(item=><small key={item.card_id}>{item.message}</small>)}
-   </div>
-  })}
- </section></section>
+ </section>
 }

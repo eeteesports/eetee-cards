@@ -11,5 +11,11 @@ const tracked=initialListing({...c,askingPrice:25});assert.equal(tracked.package
 const old=initialListing({...c,metadata:{...c.metadata,year:'1996'}});assert.equal(old.conditionDescription,'');assert.equal(old.conditionDescriptors.length,0);
 assert.throws(()=>validateListing({...reviewed,format:'auction'},{complete:true}),/Choose Start now/);
 const auction=validateListing({...reviewed,format:'auction',startMode:'scheduled',startAt:'2040-12-01T02:00:00Z'},{complete:true});assert.ok(listingXml(auction,{id:'a',pictures:[]}).includes('<ScheduleTime>2040-12-01T02:00:00.000Z</ScheduleTime>'));assert.ok(listingXml(auction,{id:'a',pictures:[]}).includes('<BestOfferEnabled>false</BestOfferEnabled>'));
+assert.equal(draft.paymentProfileId,'271540449012');
+assert.equal(auction.paymentProfileId,'271555318012');
+const legacyBin={...draft,paymentProfileId:'271555318012',paymentPolicySelection:undefined};
+assert.equal(validateListing(legacyBin).paymentProfileId,'271540449012');
+assert.equal(validateListing({...legacyBin,paymentPolicySelection:'manual'}).paymentProfileId,'271555318012');
+assert.equal(initialListing({...c,askingPrice:0,capture:{disposition:'Pricing research'}}).price,null);
 for(const name of ['PC','Personal collection','PC: Rainbows'])assert.ok(isPersonalCollection({collection:name}));for(const name of ['', 'Inventory','Hold','Don’t List Yet'])assert.ok(!isPersonalCollection({collection:name}));
 console.log('Passed: site-price precedence, draft/review gates, print run, unknown materials, condition defaults, shipping thresholds, schedule validation, stable SKU/UUID, XML escaping, manual offers and PC separation.');

@@ -1,2 +1,2 @@
 import {redirect} from 'next/navigation'
-export default function Page(){redirect('/admin/capture#recent-batches')}
+export default function Page(){redirect('/admin/processing')}
