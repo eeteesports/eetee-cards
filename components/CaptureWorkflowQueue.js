@@ -23,7 +23,8 @@ function Batch({batch}) {
     <>
      <dl className={styles.metrics}>{counts.map(([label,count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
      <div className={styles.actions}>
-      {batch.singles + batch.withoutPrice > 0 && <Link href={'/admin/ready?' + query}>{batch.singles + batch.withoutPrice} ready for review{batch.withoutPrice > 0 ? ' · ' + batch.withoutPrice + ' need a price' : ''}</Link>}
+      {batch.ready > 0 && <Link href={'/admin/ready?' + query}>{batch.ready} ready for review{batch.withoutPrice > 0 ? ' · ' + batch.withoutPrice + ' need a price' : ''}</Link>}
+      {batch.listed > 0 && <span>{batch.listed} listed</span>}
       {batch.flagged > 0 && <Link href={'/admin/flagged?' + query}>{batch.flagged} flagged</Link>}
       {batch.bundles > 0 && <span>{batch.bundles} for bundles</span>}
       {batch.blocked > 0 && <span>{batch.blocked} on hold during processing</span>}
@@ -54,7 +55,7 @@ function Flag({item}) {
 
 export default function CaptureWorkflowQueue({mode, batch = ''}) {
  const flagged = mode === 'flagged'
- const {data,error,loading,refresh} = useOwnerQueue(flagged && !batch ? '/api/admin/workflow?corrections=1' : '/api/admin/workflow', 20000)
+ const {data,error,loading,refresh} = useOwnerQueue(flagged ? '/api/admin/workflow?view=' + (batch ? 'batch-flags' : 'flagged') : '/api/admin/workflow', 20000)
  const issues = data?.issues.filter(item => !batch || item.batchId === batch)
  return (
   <section className={styles.page}>
@@ -78,7 +79,7 @@ export default function CaptureWorkflowQueue({mode, batch = ''}) {
       {item.detail && <p>{item.detail}</p>}
       <div className={styles.actions}>
        <button onClick={()=>window.dispatchEvent(new CustomEvent('eetee-open-fix-card',{detail:{cardId:item.cardId,side:item.side||'front',onSaved:refresh}}))}>Open exact card</button>
-       <Link href={item.href}>Open request history</Link>
+       <Link href={item.href}>{item.hrefLabel || 'Open request history'}</Link>
       </div>
      </article>)}
     </section>}

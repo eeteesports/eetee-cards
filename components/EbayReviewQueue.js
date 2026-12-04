@@ -45,7 +45,7 @@ export default function EbayReviewQueue({query}) {
    const data = await response.json()
    if (!response.ok) throw Error(data.error)
 
-   const scoped = data.cards.filter(item => (item.status !== 'published' || item.id === card) && (!batch || item.batchId === batch))
+   const scoped = data.cards.filter(item => (!item.externalListing || item.id === card) && (item.status !== 'published' || item.id === card) && (!batch || item.batchId === batch))
    const terms = q.toLowerCase().split(/\s+/).filter(Boolean)
    const firstMatch = scoped.find(item => toList(item) && matchesSearch(item, terms))
    setCards(data.cards)
@@ -71,7 +71,7 @@ export default function EbayReviewQueue({query}) {
 
  const batches = new Map(cards.filter(item => item.batchId).map(item => [item.batchId, item.batch || 'Capture batch']))
  const batchName = batches.get(batch)
- const scoped = cards.filter(item => (item.status !== 'published' || item.id === card) && (!batch || item.batchId === batch))
+ const scoped = cards.filter(item => (!item.externalListing || item.id === card) && (item.status !== 'published' || item.id === card) && (!batch || item.batchId === batch))
  const [, , matchesFilter] = filters.find(([id]) => id === filter)
  const terms = search.toLowerCase().split(/\s+/).filter(Boolean)
  const shown = scoped.filter(item => matchesFilter(item) && matchesSearch(item, terms))
