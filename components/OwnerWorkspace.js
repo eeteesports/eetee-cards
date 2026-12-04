@@ -5,18 +5,20 @@ import {usePathname} from 'next/navigation'
 import Link from 'next/link'
 import styles from './OwnerWorkspace.module.css'
 const workflow=[
- ['/admin/capture','▣','Capture'],
- ['/admin/processing','◷','Processing'],
- ['/admin/flagged','⚑','Flagged'],
+ ['/admin/dashboard','⌂','Dashboard'],
+ ['/admin/scan','▣','Scan'],
+ ['/admin/flags','⚑','Flags'],
  ['/admin/ready','✓','Ready'],
- ['/admin/active','↗','Active']
+ ['/admin/active','↗','Active'],
+ ['/admin/batches','◷','Batches']
 ]
 const management=[['/admin/inventory','▦','Inventory'],['/admin/bundles','▥','Bundles'],['/admin/analytics','◷','Analytics'],['/admin/collecting','◇','Collecting'],['/admin/buying','⌕','Buying Tools']]
 const modules=[...workflow,...management]
 function modulePath(path){
- if(path==='/admin/scan')return '/admin/capture'
+ if(path==='/admin/capture')return '/admin/scan'
+ if(path==='/admin/processing')return '/admin/batches'
  if(['/admin/ebay','/admin/list'].includes(path))return '/admin/ready'
- if(['/admin/review','/admin/card-tasks','/admin/image-reviews','/admin/image-audit'].includes(path))return '/admin/flagged'
+ if(['/admin/flagged','/admin/review','/admin/card-tasks','/admin/image-reviews','/admin/image-audit'].includes(path))return '/admin/flags'
  return modules.find(([href])=>path===href||path.startsWith(href+'/'))?.[0]
 }
 export default function OwnerWorkspace({children}){

@@ -1,8 +1,10 @@
-import EbayReviewQueue from '@/components/EbayReviewQueue'
+import ReadyReviewTable from '@/components/ReadyReviewTable'
+import {redirect} from 'next/navigation'
 
 export default function Page({searchParams = {}}) {
  const query = Object.fromEntries(
   ['batch', 'card', 'q'].map(name => [name, typeof searchParams[name] === 'string' ? searchParams[name] : ''])
  )
- return <EbayReviewQueue key={JSON.stringify(query)} query={query}/>
+ if (query.card) redirect('/admin/ready/card?'+new URLSearchParams(query))
+ return <ReadyReviewTable query={query}/>
 }

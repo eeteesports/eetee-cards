@@ -334,10 +334,10 @@ export default function CaptureDesk(){
  const readyToRetake = !busy && !session?.finishPending
  const remoteKeyLabel = remoteKey === ' ' ? 'Space' : remoteKey
 
- return <section className={styles.desk}><header className={styles.heading}><div><h1>Capture</h1><p>Start a batch with your scanner, camera, or existing photos.</p></div><div className={styles.headingLinks} id="recent-batches"><a href="/admin/processing">View batch processing</a></div></header>
+ return <section className={styles.desk}><header className={styles.heading}><div><h1>Scan</h1><p>Start a batch with your scanner, camera, or existing photos.</p></div><div className={styles.headingLinks} id="recent-batches"><a href="/admin/batches">View batch processing</a></div></header>
  {!loaded?<p>Opening saved captures…</p>:!session?<div className={styles.start}><h2>Start a capture session</h2><label>Session name<input value={name} maxLength={120} onChange={e=>setName(e.target.value)} placeholder="2026 Heritage · new arrivals"/></label><label>Set hints or notes <small>optional</small><textarea value={hints} maxLength={2000} onChange={e=>setHints(e.target.value)} placeholder="Anything useful for identifying these cards"/></label><div className={styles.captureMethods}><button className={styles.primary} disabled={busy} onClick={start}>Live camera</button>
  <input ref={picker} type="file" accept="image/*" multiple hidden onChange={importPhotos}/>
- <button disabled={busy} onClick={()=>picker.current.click()}>Select existing photos</button><a href="/admin/scan">fi-7160 scanner <small>via eetee Scan on Mac</small></a></div>
+ <button disabled={busy} onClick={()=>picker.current.click()}>Select existing photos</button><a href="/admin/scan/mac">fi-7160 scanner <small>via eetee Scan on Mac</small></a></div>
  <p>Choose both sides of each card. Numbered Camera photos are paired by filename. For other photos, select in front/back order.</p>
  {busy && <p role="status">{progress}</p>}</div>:<>
  <div className={styles.summary}><div><small>SESSION</small><h2>{session.name}</h2></div><strong>{pairedCount} complete {pairedCount === 1 ? 'card' : 'cards'} <span> / </span> {received} of {photos.length} images received</strong><span className={styles.badge}>{session.finished?'Ready for intake':session.finishPending?'Confirming receipt':'Capturing'}</span></div>
@@ -345,7 +345,7 @@ export default function CaptureDesk(){
   <input ref={picker} type="file" accept="image/*" multiple hidden onChange={importPhotos}/>
   <button className={styles.primary} disabled={busy} onClick={()=>picker.current.click()}>Select photos to upload</button>
  </>}
- {session.finished?<div className={styles.success}><h2>Safely received ✓</h2><p>{cards.length} cards · {photos.length} images. Your session is ready for intake. Identification and valuation have not run yet.</p><a href="/admin/processing">View batch processing</a> <button className={styles.primary} onClick={async()=>{await localDelete('active');current.current=null;setSession(null);setReviewOpen(false);setProgress('');setName('');setHints('')}}>Capture another session</button></div>:<div className={styles.captureGrid}>
+ {session.finished?<div className={styles.success}><h2>Safely received ✓</h2><p>{cards.length} cards · {photos.length} images. Your session is ready for intake. Identification and valuation have not run yet.</p><a href="/admin/batches">View batch processing</a> <button className={styles.primary} onClick={async()=>{await localDelete('active');current.current=null;setSession(null);setReviewOpen(false);setProgress('');setName('');setHints('')}}>Capture another session</button></div>:<div className={styles.captureGrid}>
   <div className={styles.cameraPanel}>
    <div className={styles.viewfinder}>
     <video ref={video} playsInline muted autoPlay/>

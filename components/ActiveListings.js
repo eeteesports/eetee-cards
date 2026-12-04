@@ -1,7 +1,8 @@
 'use client'
 
-import {useState} from 'react'
+import {useEffect,useState} from 'react'
 import {useOwnerQueue} from './useOwnerQueue'
+import ActiveOrders from './ActiveOrders'
 import styles from './WorkflowQueues.module.css'
 
 const currency = (amount,code) => new Intl.NumberFormat('en-US',{style:'currency',currency:code}).format(amount)
@@ -9,6 +10,8 @@ const sellerHub = 'https://www.ebay.com/sh/lst/active'
 
 export default function ActiveListings() {
  const {data,error,loading,refresh} = useOwnerQueue('/api/admin/active')
+ const [view,setView] = useState('listings')
+ useEffect(()=>{if(new URLSearchParams(window.location.search).get('view')==='shipping')setView('shipping')},[])
  const [search,setSearch] = useState('')
  const [format,setFormat] = useState('')
  const [page,setPage] = useState(0)
@@ -19,12 +22,17 @@ export default function ActiveListings() {
  return (
   <section className={styles.page}>
    <header className={styles.heading}>
-    <div><h1>Active</h1><p>Live eBay listings, including singles, bundles, and listings created directly on eBay.</p></div>
+    <div><h1>Active</h1><p>eBay listings, orders, and shipping.</p></div>
     <div className={styles.actions}>
      <a href={sellerHub} target="_blank" rel="noreferrer">Open Seller Hub</a>
      <button disabled={loading} onClick={refresh}>{loading ? 'Refreshing…' : 'Refresh'}</button>
     </div>
    </header>
+   <ActiveOrders view={view} onView={setView}/>
+   <nav className={styles.sellerTabs} aria-label="Seller workspace">
+    {[['listings','Listings'],['orders','Orders'],['shipping','To ship']].map(([id,label])=><button key={id} aria-pressed={view===id} onClick={()=>setView(id)}>{label}</button>)}
+   </nav>
+   {view==='listings'&&<>
    {error && <p role="alert" className={styles.error}>{error}</p>}
    {!data && loading && <p role="status">Loading active listings…</p>}
    {data && <>
@@ -49,6 +57,7 @@ export default function ActiveListings() {
      <span>Page {currentPage+1} of {Math.ceil(listings.length/pageSize)}</span>
      <button disabled={(currentPage+1)*pageSize>=listings.length} onClick={()=>setPage(currentPage+1)}>Next</button>
     </nav>}
+   </>}
    </>}
   </section>
  )
