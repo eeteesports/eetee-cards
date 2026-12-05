@@ -4,7 +4,6 @@ import teams from '@/data/team-bundles.json'
 import reservations from '@/data/marketplace-reservations.json'
 import {applyPublicEdit} from '@/lib/cardEdits.mjs'
 import {isPersonalCollection} from '@/lib/collectionScope.mjs'
-import {inventoryListingType} from '@/lib/inventoryLookup.mjs'
 
 export const dynamic = 'force-dynamic'
 export const metadata = {
@@ -15,7 +14,7 @@ export const metadata = {
 
 const team = 'Jacksonville Jaguars'
 const teamKey = team.toLowerCase()
-const isJaguars = card => card.teams?.some(name => name.trim().toLowerCase() === teamKey)
+const isJaguars = card => [card.teams].flat().some(name => typeof name === 'string' && name.trim().toLowerCase() === teamKey)
 const currency = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 2})
 const price = cents => currency.format(cents / 100)
 const toCents = dollars => Number.isFinite(dollars) && dollars > 0 ? Math.round(dollars * 100) : null
@@ -89,7 +88,8 @@ async function jaguarsInventory() {
     const original = assigned?.card || publicCards.get(id)
     const edit = edited.get(id)
     const facts = {...original, ...copy, ...edit?.data}
-    const disposition = String(facts.disposition || facts.sellingDisposition || facts.selling_disposition || facts.listingType || '').toLowerCase()
+    const listingType = facts.listingType ?? facts.listing_type
+    const disposition = String(facts.disposition || facts.sellingDisposition || facts.selling_disposition || listingType || '').toLowerCase()
     if (isPersonalCollection(facts) || ['hold', 'not for sale', 'not_for_sale'].includes(disposition) || facts.forSale === false) continue
     const card = applyPublicEdit({...copy, ...original, id, teams: copy.teams, year: original?.year || copy.season}, edit)
     if (!card.player || card.player === 'Unidentified card') continue
@@ -109,12 +109,12 @@ async function jaguarsInventory() {
       continue
     }
 
-    if (!isJaguars(card) || listing && !currentListing || inventoryListingType(facts) === 'Bundle') continue
+    if (!isJaguars(card) || listing && !currentListing || listingType === 'Bundle') continue
     const offer = currentListing || sellerListings[id]
     if ((statuses.length || copy.marketplaceStatus === 'active') && !offer) continue
     const cents = offer?.[0] ?? toCents(facts.askingPrice ?? facts.asking_price_usd)
       ?? savedAsks[id] ?? original?.priceCents
-      ?? (inventoryListingType(facts) === 'Single' ? original?.binPriceCents : null)
+      ?? (listingType === 'Single' ? original?.binPriceCents : null)
     if (!Number.isSafeInteger(cents) || cents <= 0) continue
     singles.set(id, {...card, parallel: offer?.[2] || card.parallel, cents, ebay: offer?.[1], thumbnail})
   }
