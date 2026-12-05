@@ -38,12 +38,9 @@ const sellerListings = {
   'd56c3d90e7da2200': [199, '920219150277'],
   'ff1faa422d594906': [149, '920154612972'],
 }
-const savedAsks = {
-  '4b7085277e0dfd6b': 3499,
-  '4c561d16fb0e2f50': 4999,
-  '1a4be600ae295442': 2499,
-  '60c445e64067d541': 249,
-}
+// Exact Tuten patch autographs shown by request, without a public asking price.
+const offerOnlyIds = ['4c561d16fb0e2f50', '1a4be600ae295442', '4b7085277e0dfd6b']
+const savedAsks = {'60c445e64067d541': 249}
 const bundleListings = {
   'jacksonville-jaguars-01': [2500, '920157750753'],
   'jacksonville-jaguars-02': [2500, '920157750854'],
@@ -76,6 +73,7 @@ async function jaguarsInventory() {
   const bundleCards = new Map(teams.bundles.flatMap(bundle => bundle.cards.map(card => [card.id, {card, bundle}])))
   const unavailableBundles = new Set([...reservations.bundles, ...(reservations.soldBundles || []).map(bundle => bundle.id)])
   const singles = new Map()
+  const offerOnly = new Map()
   const eligibleBundleCards = new Map()
 
   for (const row of copies.rows) {
@@ -110,6 +108,10 @@ async function jaguarsInventory() {
     }
 
     if (!isJaguars(card) || listing && !currentListing || listingType === 'Bundle') continue
+    if (offerOnlyIds.includes(id)) {
+      offerOnly.set(id, {...card, thumbnail})
+      continue
+    }
     const offer = currentListing || sellerListings[id]
     if ((statuses.length || copy.marketplaceStatus === 'active') && !offer) continue
     const cents = offer?.[0] ?? toCents(facts.askingPrice ?? facts.asking_price_usd)
@@ -129,7 +131,7 @@ async function jaguarsInventory() {
       cards: bundle.cards.map(card => eligibleBundleCards.get(card.id)),
     }))
 
-  const needPhotos = [...singles.values()].filter(card => card.thumbnail)
+  const needPhotos = [...singles.values(), ...offerOnly.values()].filter(card => card.thumbnail)
   if (needPhotos.length && tables.has('inventory_lookup_images')) {
     const placeholders = needPhotos.map(() => '(?, ?)').join(', ')
     const photos = await db.execute({
@@ -144,7 +146,11 @@ async function jaguarsInventory() {
     }
   }
 
-  return {bundles, singles: [...singles.values()].sort((a, b) => b.cents - a.cents || a.player.localeCompare(b.player) || a.id.localeCompare(b.id))}
+  return {
+    bundles,
+    offerOnly: offerOnlyIds.filter(id => offerOnly.has(id)).map(id => offerOnly.get(id)),
+    singles: [...singles.values()].sort((a, b) => b.cents - a.cents || a.player.localeCompare(b.player) || a.id.localeCompare(b.id)),
+  }
 }
 
 function cardDescription(card) {
@@ -153,8 +159,8 @@ function cardDescription(card) {
   return [set, ...finish].filter(Boolean).join(' · ')
 }
 
-function Cards({cards, priced = false}) {
-  return <ul className={priced ? 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4 lg:grid-cols-5' : 'grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4'}>
+function Cards({cards, priced = false, offers = false}) {
+  return <ul className={priced || offers ? 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4 lg:grid-cols-5' : 'grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4'}>
     {cards.map(card => <li key={card.id} className="flex flex-col overflow-hidden rounded-xl border border-navy-600 bg-navy-800">
       <div className="flex aspect-[4/5] items-center justify-center bg-navy-950 p-2 sm:p-3">
         {card.front ? <img className="h-full w-full object-contain" loading="lazy" decoding="async" src={card.front} alt={card.player + ' card front'} /> : <span className="text-sm text-navy-200">Photo on request</span>}
@@ -163,6 +169,9 @@ function Cards({cards, priced = false}) {
         <h3 className="font-display font-semibold leading-tight">{card.player}</h3>
         <p className="text-sm leading-snug text-navy-100">{cardDescription(card)}</p>
         {card.rookie && <p className="text-sm font-medium text-gold-200">Rookie card</p>}
+        {offers && <a className="mt-auto pt-2 text-sm font-semibold text-royal-200 underline underline-offset-4 hover:text-white"
+          href={ask(team + ' card offer', 'Hi Evan, I would like to make an offer on ' + card.player + ' · ' + cardDescription(card))}
+          aria-label={'Make an offer on ' + card.player + ' · ' + cardDescription(card)}>Make an offer</a>}
         {priced && <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-2">
           <strong className="text-gold-300">{price(card.cents)}</strong>
           <a className="text-sm font-semibold text-royal-200 underline underline-offset-4 hover:text-white" href={card.ebay ? ebayLink(card.ebay) : ask(team + ' single', 'Hi Evan, is this card available? ' + card.player + ' · ' + cardDescription(card) + ' · ' + price(card.cents))} aria-label={(card.ebay ? 'View on eBay: ' : 'Ask about ') + card.player + ' · ' + cardDescription(card)}>{card.ebay ? 'eBay' : 'Ask'}</a>
@@ -205,7 +214,7 @@ export default async function JaguarsPage() {
   } catch (error) {
     console.error('Jaguars catalog unavailable', error.code || error.name)
   }
-  const {singles = [], bundles = []} = inventory || {}
+  const {singles = [], bundles = [], offerOnly = []} = inventory || {}
   return <div className="min-h-screen bg-navy-950 text-navy-50">
     <header className="border-b border-navy-600 bg-navy-900">
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-8 sm:py-12">
@@ -216,7 +225,7 @@ export default async function JaguarsPage() {
         <p className="mt-4 max-w-xl text-base text-navy-100">Reply to my Marketplace message or email me to confirm availability and arrange pickup or shipping.</p>
         {inventory && <nav aria-label="On this page" className="mt-5 flex flex-wrap gap-x-5 gap-y-2 font-semibold text-gold-200">
           <a href="#bundles" className="underline underline-offset-4">Team bundles ({bundles.length})</a>
-          <a href="#singles" className="underline underline-offset-4">Singles ({singles.length})</a>
+          <a href="#singles" className="underline underline-offset-4">Singles ({singles.length + offerOnly.length})</a>
         </nav>}
       </div>
     </header>
@@ -230,6 +239,12 @@ export default async function JaguarsPage() {
         </section>
         <section id="singles" className="scroll-mt-6">
           <h2 className="mb-4 font-display text-2xl font-bold">Singles</h2>
+          {offerOnly.length > 0 && <div className="mb-8">
+            <h3 className="font-display text-xl font-semibold">On hold</h3>
+            <p className="mb-3 mt-1 text-sm text-navy-100">I’m open to strong offers on these cards.</p>
+            <Cards cards={offerOnly} offers />
+          </div>}
+          {singles.length > 0 && offerOnly.length > 0 && <h3 className="mb-3 font-display text-xl font-semibold">Priced singles</h3>}
           {singles.length ? <Cards cards={singles} priced /> : <p>No priced Jaguars singles are currently available.</p>}
         </section>
       </> : <p>Inventory is temporarily unavailable. <a className="underline" href={ask(team + ' cards', 'Hi Evan, what Jaguars cards are available?')}>Ask about Jaguars cards</a>.</p>}
