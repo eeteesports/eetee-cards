@@ -1,15 +1,33 @@
 'use client'
 import {useState,useMemo,useEffect,useRef,useCallback} from 'react'
 import {isPersonalCollection} from '@/lib/collectionScope.mjs'
-import {matches,searchText,normalize} from '@/lib/inventoryLookup.mjs'
+import {listingState,matches,searchText,normalize} from '@/lib/inventoryLookup.mjs'
 import styles from './inventory.module.css'
 const release=c=>[c.season,c.brand,c.set].filter(Boolean).join(' ')
+const applyDeparture=(card,ownership)=>({...card,ownership,listing:listingState({ownership})})
 const variant=c=>[c.family,c.parallel,c.serial,c.rookie?'RC':''].filter(Boolean).join(' · ')
 export default function InventoryLookup({scope='inventory'}){
  const [data,setData]=useState({records:[],syncedAt:null}),[error,setError]=useState(''),[loading,setLoading]=useState(true)
  const [query,setQuery]=useState(''),[set,setSet]=useState(''),[parallel,setParallel]=useState(''),[number,setNumber]=useState(''),[listing,setListing]=useState(''),[ownership,setOwnership]=useState(''),[page,setPage]=useState(0),[active,setActive]=useState(null)
  const [batch,setBatch]=useState('')
- const inFlight=useRef(false),dialog=useRef(null)
+ const [change,setChange]=useState(null),[saving,setSaving]=useState(false),[departureFeedback,setDepartureFeedback]=useState(null)
+ const inFlight=useRef(false),dialog=useRef(null),savedDepartures=useRef(new Map())
+ async function saveDisposition(){
+  const {card,status}=change
+  setSaving(true);setDepartureFeedback(null)
+  try{
+   const response=await fetch('/api/admin/inventory',{method:'PATCH',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({sourceId:card.sourceId,copyId:card.id,status})})
+   const result=await response.json()
+   if(!response.ok)throw Error(result.error||'Could not update inventory.')
+   savedDepartures.current.set(card.key,result.status)
+   setData(current=>({...current,records:current.records.map(record=>record.key===card.key?applyDeparture(record,result.status):record)}))
+   setChange(null)
+   setDepartureFeedback({message:card.player+' #'+card.number+' marked '+result.status+'.'})
+  }catch(error){setDepartureFeedback({message:error.message,error:true})}
+  finally{setSaving(false)}
+ }
+
  const refresh=useCallback(async()=>{
   if(inFlight.current)return;inFlight.current=true;setLoading(true)
   try{
@@ -18,7 +36,7 @@ export default function InventoryLookup({scope='inventory'}){
     const first=await fetchPage(0),all=[...first.records];let changed=false
     for(let offset=1000;offset<(first.total||0);offset+=1000){const d=await fetchPage(offset);if(d.syncedAt!==first.syncedAt){changed=true;break}all.push(...d.records)}
     if(changed){if(attempt===0)continue;throw Error('Inventory changed while loading. Refresh to get the newest snapshot.')}
-    all.sort((a,b)=>String(b.created).localeCompare(String(a.created))||a.id.localeCompare(b.id));setData({...first,records:all.filter(c=>scope==='pc'?isPersonalCollection(c):!isPersonalCollection(c))});setError(first.error||'');break
+    all.sort((a,b)=>String(b.created).localeCompare(String(a.created))||a.id.localeCompare(b.id));setData({...first,records:all.filter(c=>scope==='pc'?isPersonalCollection(c):!isPersonalCollection(c)).map(c=>savedDepartures.current.has(c.key)?applyDeparture(c,savedDepartures.current.get(c.key)):c)});setError(first.error||'');break
    }
   }catch(e){setError(e.message||'Refresh failed. Showing the last loaded inventory.')}finally{inFlight.current=false;setLoading(false)}
  },[scope])
@@ -39,8 +57,16 @@ export default function InventoryLookup({scope='inventory'}){
   <p className={styles.sync} role="status">{data.syncedAt?`Scanner library last synced ${new Date(data.syncedAt).toLocaleString()}.`:'Awaiting the first scanner-library sync.'} {stale?'This snapshot may be out of date. Open eetee Scan on your Mac to sync new cards.':'New scans sync while eetee Scan is open and online.'}</p>
   <section className={styles.filters} aria-label="Inventory filters"><label className={styles.search}>Search all attributes<input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Try Tuten Optic Purple Shock or Tuten 2025 #272"/></label><label>Set<select value={set} onChange={e=>setSet(e.target.value)}><option value="">All sets</option>{sets.map(x=><option key={x}>{x}</option>)}</select></label><label>Parallel<select value={parallel} onChange={e=>setParallel(e.target.value)}><option value="">All parallels</option>{parallels.map(x=><option key={x}>{x}</option>)}</select></label><label>Exact card number<input value={number} onChange={e=>setNumber(e.target.value)} placeholder="e.g. 272"/></label><label>Listing status<select value={listing} onChange={e=>setListing(e.target.value)}><option value="">All listing statuses</option>{[['not_listed','Not listed'],['listed','Listed for sale'],['draft','Listing draft'],['reserved','Reserved'],['sold','Sold'],['check','Check marketplace status'],['departed','Other / awaiting identification']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label><label>Ownership<select value={ownership} onChange={e=>setOwnership(e.target.value)}><option value="">All ownership statuses</option>{[...new Set(data.records.map(c=>c.ownership))].sort().map(x=><option key={x}>{x}</option>)}</select></label><button onClick={clear}>Clear filters</button></section>
   {error&&<p role="alert" className={styles.error}>{error}</p>}
+  {departureFeedback&&!change&&<p role="status">{departureFeedback.message}</p>}
   <p aria-live="polite">{shown.length.toLocaleString()} matching physical {shown.length===1?'copy':'copies'} · Each row is one card</p>
-  <div className={styles.list}>{shown.slice(currentPage*40,currentPage*40+40).map(c=><article key={c.key} data-eetee-card-id={c.publicId} className={styles.card}><button className={styles.photos} onClick={()=>setActive(c.key)} aria-label={'View photos of '+c.player+' #'+c.number}>{['front','back'].map(side=>c.images?.[side]?<img key={side} loading="lazy" src={c.images[side]} alt={side+' of '+c.player}/>:<span key={side}>No {side}<br/>preview</span>)}</button><div className={styles.identity}><small>{release(c)}</small><button onClick={()=>setActive(c.key)}><h2>{c.player||'Unidentified card'}</h2></button><p><strong>#{c.number||'Unknown'}</strong> · {variant(c)||'Type awaiting identification'}</p><p>{(c.teams||[]).join(' / ')}</p><small>Batch: {c.batch||'—'}{c.location?' · Location: '+c.location:''}</small><small>Copy {c.id}</small></div><div className={styles.state}><span className={styles.badge} data-status={c.listing.key}>{c.listing.label}</span>{c.listing.bundle&&<small>{c.listing.bundle}</small>}<small>Ownership: {c.ownership}</small><button onClick={()=>window.dispatchEvent(new CustomEvent('eetee-request-fix',{detail:{cardId:c.publicId,side:'front'}}))}>⚒ Fix</button><small>{c.captureReview?.issue||c.reviewStatus||'Review status unavailable'}</small>{c.captureReview&&<small>{c.captureReview.disposition}{Number.isFinite(c.captureReview.ask)?' · $'+c.captureReview.ask.toFixed(2)+' asking':Number.isFinite(c.captureReview.value)?' · $'+c.captureReview.value.toFixed(2)+' estimate':''}</small>}{c.parallelSuggested&&<small className={styles.caution}>Parallel needs confirmation</small>}</div></article>)}</div>
+  <div className={styles.list}>{shown.slice(currentPage*40,currentPage*40+40).map(c=><article key={c.key} data-eetee-card-id={c.publicId} className={styles.card}><button className={styles.photos} onClick={()=>setActive(c.key)} aria-label={'View photos of '+c.player+' #'+c.number}>{['front','back'].map(side=>c.images?.[side]?<img key={side} loading="lazy" src={c.images[side]} alt={side+' of '+c.player}/>:<span key={side}>No {side}<br/>preview</span>)}</button><div className={styles.identity}><small>{release(c)}</small><button onClick={()=>setActive(c.key)}><h2>{c.player||'Unidentified card'}</h2></button><p><strong>#{c.number||'Unknown'}</strong> · {variant(c)||'Type awaiting identification'}</p><p>{(c.teams||[]).join(' / ')}</p><small>Batch: {c.batch||'—'}{c.location?' · Location: '+c.location:''}</small><small>Copy {c.id}</small></div><div className={styles.state}><span className={styles.badge} data-status={c.listing.key}>{c.listing.label}</span>{c.listing.bundle&&<small>{c.listing.bundle}</small>}<small>Ownership: {c.ownership}</small>{c.ownership==='owned'&&!c.assignedBundle && !c.listing.bundle&&(change?.card.key===c.key?
+    <div className={styles.disposition} aria-label="Confirm ownership change">
+     <p>Mark this copy as {change.status}?</p>
+     <small>Check any marketplace listing separately.</small>
+     {departureFeedback?.error&&<p role="alert">{departureFeedback.message}</p>}
+     <div><button disabled={saving} onClick={saveDisposition}>{saving?'Saving…':change.status==='sold'?'Confirm sold':'Confirm gifted'}</button><button disabled={saving} onClick={()=>{setChange(null);setDepartureFeedback(null)}}>Cancel</button></div>
+    </div>:
+    <div className={styles.disposition}><button disabled={saving} onClick={()=>{setDepartureFeedback(null);setChange({card:c,status:'sold'})}}>Mark sold</button><button disabled={saving} onClick={()=>{setDepartureFeedback(null);setChange({card:c,status:'gifted'})}}>Mark gifted</button></div>)}<button onClick={()=>window.dispatchEvent(new CustomEvent('eetee-request-fix',{detail:{cardId:c.publicId,side:'front'}}))}>⚒ Fix</button><small>{c.captureReview?.issue||c.reviewStatus||'Review status unavailable'}</small>{c.captureReview&&<small>{c.captureReview.disposition}{Number.isFinite(c.captureReview.ask)?' · $'+c.captureReview.ask.toFixed(2)+' asking':Number.isFinite(c.captureReview.value)?' · $'+c.captureReview.value.toFixed(2)+' estimate':''}</small>}{c.parallelSuggested&&<small className={styles.caution}>Parallel needs confirmation</small>}</div></article>)}</div>
   {!loading&&!shown.length&&!error&&<div className={styles.empty}><h2>No matching cards in this snapshot.</h2><p>Try fewer terms or clear the filters. Check the last sync time before deciding a card needs scanning.</p><button onClick={clear}>Clear filters</button></div>}
   <nav aria-label="Inventory pages" className={styles.pagination}><button disabled={!currentPage} onClick={()=>setPage(currentPage-1)}>Previous</button><span>Page {currentPage+1} of {pages}</span><button disabled={currentPage+1>=pages} onClick={()=>setPage(currentPage+1)}>Next</button></nav>
   <dialog ref={dialog} onClose={()=>setActive(null)} aria-labelledby="inventory-card-title" className={styles.dialog}>{selected&&<><button autoFocus onClick={()=>dialog.current.close()}>Close</button><h2 id="inventory-card-title">{selected.player} · #{selected.number}</h2><p>{release(selected)} · {variant(selected)}</p><p>{selected.listing.label} · {selected.reviewStatus}</p><div className={styles.largePhotos}>{['front','back'].map(side=><figure key={side}>{selected.images?.[side]?<img src={selected.images[side]} alt={side+' of '+selected.player}/>:<p>No {side} preview available</p>}<figcaption>{side}</figcaption></figure>)}</div><p>Batch: {selected.batch||'—'} · Location: {selected.location||'Not recorded'}</p><p>Copy {selected.id}</p>{selected.captureReview&&<><p>{selected.captureReview.issue||selected.captureReview.basis}</p>{['Single','Pricing research'].includes(selected.captureReview.disposition)&&!selected.captureReview.issue&&<a href={'/admin/ready?'+new URLSearchParams({batch:selected.captureReview.sessionId,card:selected.publicId})}>Review price and list</a>}</>}<button onClick={()=>{dialog.current.close();window.dispatchEvent(new CustomEvent('eetee-open-fix-card',{detail:{cardId:selected.publicId,side:'front',onSaved:refresh}}))}}>Edit or confirm card details</button><p>These are browsing previews. Identity and finish questions remain separate from listing status.</p></>}</dialog>
