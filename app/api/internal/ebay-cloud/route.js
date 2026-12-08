@@ -26,18 +26,20 @@ async function ebay(path, token, options = {}) {
   return result.json()
 }
 
-function match(line, inventory) {
+function match(line, inventory, published) {
   if (line.quantity !== 1 || !/^\d+$/.test(line.legacyItemId || '')) return []
   const sku = line.sku || ''
   const item = line.legacyItemId
-  const byItem = inventory.filter(r => r.card.ebayListingId === item)
-  if (/^ET-TL-/i.test(sku) || byItem.some(r => /^ET-TL-/i.test(r.card.ebaySku || ''))) {
-    // Accept just the reserved, exact item membership. The listed count is a completeness check.
-    const count = Number(line.title?.match(/\b(\d+)\s+card\b/i)?.[1])
-    return count >= 2 && count <= 100 && byItem.length === count &&
-      byItem.every(r => owns(r) && r.card.listingType === 'Bundle' &&
-        /^ET-TL-/i.test(r.card.ebaySku || '') && (!sku || r.card.ebaySku === sku)) ? byItem : []
+  if (published) {
+    const members=JSON.parse(published.copies)
+    const mapped=inventory.filter(r=>members.includes(r.copy_id))
+    const count=published.kind==='bundle' ? Number(line.title?.match(/\b(\d+)\s+card\b/i)?.[1]) : 1
+    return members.length===count && mapped.length===count && (!sku || !published.sku || sku===published.sku) &&
+      mapped.every(r=>owns(r) && (!r.card.ebayListingId || r.card.ebayListingId===item))
+      ? mapped : []
   }
+  const byItem = inventory.filter(r => r.card.ebayListingId === item)
+  if (/^ET-TL-/i.test(sku) || byItem.some(r => /^ET-TL-/i.test(r.card.ebaySku || ''))) return []
   const raw = sku.replace(/^(ET-|eetee-)/, '')
   const candidates = inventory.filter(r => (raw && (r.copy_id === raw || (sku.startsWith('eetee-') && r.id === raw))) || byItem.includes(r))
   return candidates.length === 1 && candidates.every(r => owns(r) &&
@@ -95,6 +97,8 @@ async function run({shadow, eventOrder}) {
     cloudOrders:remote.length, existingOrders:initial.orders.length,
     missingFromAdmin:remote.filter(o=>!known.has(o.orderId)).length,
     missingFromEbay:initial.orders.filter(o=>o.created>=from && !remote.some(r=>r.orderId===o.id)).length,
+    listingMappings:Number((await db.execute('SELECT COUNT(*) AS total FROM ebay_cloud_listings')).rows[0].total),
+    verifiedBundleMappings:Number((await db.execute("SELECT COUNT(*) AS total FROM ebay_cloud_listings WHERE kind='bundle'")).rows[0].total),
   }
 
   const changed = remote.filter(o => !known.get(o.orderId)?.trackingChecked ||
@@ -110,6 +114,7 @@ async function run({shadow, eventOrder}) {
     const current = JSON.parse((await tx.execute('SELECT data FROM ebay_sales_workspace WHERE id=1')).rows[0].data)
     if (current.checkedAt > start) return {superseded:true}
     const orders = new Map(current.orders.map(o=>[o.id,o]))
+    const listings = new Map((await tx.execute('SELECT item_id,sku,kind,copies FROM ebay_cloud_listings')).rows.map(r=>[r.item_id,r]))
     const locks = new Map((await tx.execute('SELECT copy_id,status FROM storefront_copy_locks')).rows.map(r=>[r.copy_id,r.status]))
     const inventory = (await tx.execute("SELECT copy_id,data FROM inventory_lookup_copies WHERE json_extract(data,'$.ownership')='owned'")).rows.map(r=>{
       const card=JSON.parse(r.data)
@@ -132,7 +137,7 @@ async function run({shadow, eventOrder}) {
         let copyCount=old?.copyCount || 0
         if (!old || ['unmatched','needs copy match','payment exception'].includes(status)) {
           if (ready(order,line)) {
-            const candidates=match(line,inventory)
+            const candidates=match(line,inventory,listings.get(line.legacyItemId))
             if (candidates.length) {
               await tx.batch(candidates.map(candidate=>({
                 sql:'INSERT INTO storefront_copy_locks(copy_id,order_id,status) VALUES(?,?,?)',
@@ -155,7 +160,7 @@ async function run({shadow, eventOrder}) {
         fulfillment:order.orderFulfillmentStatus,cancellation:order.cancelStatus?.cancelState,
         total:total?.value==null?null:Number(total.value),currency:total?.currency,packages:shipment,trackingChecked,lines})
     }
-    const data={...current,checkedAt:eventOrder?current.checkedAt:start, orders:[...orders.values()]}
+    const data={...current,writer:'cloud',checkedAt:eventOrder?current.checkedAt:start, orders:[...orders.values()]}
     await sql(tx,'UPDATE ebay_sales_workspace SET checked_at=?, data=? WHERE id=1',data.checkedAt,JSON.stringify(data))
     await tx.commit()
     return {ordersChecked:remote.length,allocated}
