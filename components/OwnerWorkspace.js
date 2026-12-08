@@ -11,7 +11,7 @@ const workflow=[
  ['/admin/ready','✓','Ready'],
  ['/admin/active','↗','Active']
 ]
-const management=[['/admin/inventory','▦','Inventory'],['/admin/bundles','▥','Bundles'],['/admin/analytics','◷','Analytics'],['/admin/collecting','◇','Collecting'],['/admin/buying','⌕','Buying Tools']]
+const management=[['/admin/sales','▤','Sales'],['/admin/inventory','▦','Inventory'],['/admin/bundles','▥','Bundles'],['/admin/analytics','◷','Analytics'],['/admin/collecting','◇','Collecting'],['/admin/buying','⌕','Buying Tools']]
 const modules=[...workflow,...management]
 function modulePath(path){
  if(path==='/admin/scan')return '/admin/capture'
