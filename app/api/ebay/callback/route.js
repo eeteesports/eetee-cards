@@ -1,3 +1,6 @@
+import { cookies } from 'next/headers'
+import { getServerSession } from 'next-auth'
+import { authOptions } from '@/lib/auth'
 // GET /api/ebay/callback — eBay redirects here after Evan approves (or
 // denies) the connection. Exchanges the one-time code for an access +
 // refresh token pair and stores them in Turso (ebay_auth, single row) —
@@ -11,11 +14,12 @@ import { getTurso } from '@/lib/db'
 export async function GET(request) {
   const { searchParams } = new URL(request.url)
   const code = searchParams.get('code')
-  const error = searchParams.get('error')
-
-  if (error) {
-    return new Response(`<h1>eBay connection declined</h1><p>${error}</p>`, { headers: { 'Content-Type': 'text/html' } })
+  const state = cookies().get('eetee-ebay-state')?.value
+  if (!await getServerSession(authOptions) || !state || state !== searchParams.get('state')) {
+    return new Response('Restart the eBay connection from eetee Admin.', { status: 403 })
   }
+  cookies().set('eetee-ebay-state', '', { maxAge: 0, path: '/api/ebay' })
+  if (searchParams.has('error')) return new Response('eBay connection declined.', { status: 403 })
   if (!code) {
     return new Response('<h1>Missing authorization code</h1>', { status: 400, headers: { 'Content-Type': 'text/html' } })
   }
@@ -41,8 +45,7 @@ export async function GET(request) {
 
   const tokenData = await tokenRes.json()
   if (!tokenRes.ok || !tokenData.access_token) {
-    console.error('eBay token exchange failed:', tokenData)
-    return new Response(`<h1>eBay connection failed</h1><pre>${JSON.stringify(tokenData, null, 2)}</pre>`, { status: 500, headers: { 'Content-Type': 'text/html' } })
+    return new Response('eBay connection failed. Restart from eetee Admin.', { status: 502 })
   }
 
   const now = new Date()
@@ -70,6 +73,8 @@ export async function GET(request) {
       refreshExpiresAt,
     },
   })
+
+  if (state.endsWith('.sales')) return Response.redirect(new URL('/api/internal/ebay-cloud/setup', request.url), 303)
 
   return new Response(
     '<h1>eBay account connected!</h1><p>You can close this tab and go back to the eetee app.</p>',
