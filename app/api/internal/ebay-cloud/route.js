@@ -38,11 +38,12 @@ function match(line, inventory, published) {
       mapped.every(r=>owns(r) && (!r.card.ebayListingId || r.card.ebayListingId===item))
       ? mapped : []
   }
-  const byItem = inventory.filter(r => r.card.ebayListingId === item)
+  const byItem = inventory.filter(r => r.card.ebayListingId === item || r.receiptItem === item)
   if (/^ET-TL-/i.test(sku) || byItem.some(r => /^ET-TL-/i.test(r.card.ebaySku || ''))) return []
   const raw = sku.replace(/^(ET-|eetee-)/, '')
   const candidates = inventory.filter(r => (raw && (r.copy_id === raw || (sku.startsWith('eetee-') && r.id === raw))) || byItem.includes(r))
-  return candidates.length === 1 && candidates.every(r => owns(r) &&
+  return candidates.length === 1 && candidates.every(r => r.card.ownership === 'owned' &&
+    (!r.lock || (r.lock === 'marketplace' && r.receiptItem === item)) &&
     (!r.card.ebayListingId || r.card.ebayListingId === item)) ? candidates : []
 }
 
@@ -51,6 +52,7 @@ async function windowOrders(token, from, to, field) {
   for (let offset = 0; offset < 5000; offset += 200) {
     const params = new URLSearchParams({filter:field+':['+from+'..'+to+']',limit:'200',offset:String(offset)})
     const page = await ebay('/sell/fulfillment/v1/order?'+params, token)
+    if (offset === 0 && page.total === 0 && !page.next && page.orders == null) return []
     if (!Array.isArray(page.orders)) throw Error('Incomplete eBay orders response')
     for (const order of page.orders) {
       if (!orderId.test(order.orderId) || result.has(order.orderId) || !order.lineItems?.length) throw Error('Invalid eBay order page')
@@ -97,6 +99,7 @@ async function run({shadow, eventOrder}) {
     cloudOrders:remote.length, existingOrders:initial.orders.length,
     missingFromAdmin:remote.filter(o=>!known.has(o.orderId)).length,
     missingFromEbay:initial.orders.filter(o=>o.created>=from && !remote.some(r=>r.orderId===o.id)).length,
+    writer:initial.writer || 'local', lastChecked:initial.checkedAt,
     listingMappings:Number((await db.execute('SELECT COUNT(*) AS total FROM ebay_cloud_listings')).rows[0].total),
     verifiedBundleMappings:Number((await db.execute("SELECT COUNT(*) AS total FROM ebay_cloud_listings WHERE kind='bundle'")).rows[0].total),
   }
@@ -115,10 +118,17 @@ async function run({shadow, eventOrder}) {
     if (current.checkedAt > start) return {superseded:true}
     const orders = new Map(current.orders.map(o=>[o.id,o]))
     const listings = new Map((await tx.execute('SELECT item_id,sku,kind,copies FROM ebay_cloud_listings')).rows.map(r=>[r.item_id,r]))
-    const locks = new Map((await tx.execute('SELECT copy_id,status FROM storefront_copy_locks')).rows.map(r=>[r.copy_id,r.status]))
+    const locks = new Map((await tx.execute('SELECT copy_id,order_id,status FROM storefront_copy_locks')).rows.map(r=>[r.copy_id,r]))
+    const hasDrafts = (await tx.execute("SELECT 1 FROM sqlite_master WHERE name='marketplace_listing_drafts'")).rows.length
+    const receipts = new Map(hasDrafts ? (await tx.execute(
+      "SELECT id,card_id,json_extract(result,'$.itemId') AS item FROM marketplace_listing_drafts WHERE marketplace='ebay' AND status='published'"
+    )).rows.map(r=>[r.card_id,r]) : [])
     const inventory = (await tx.execute("SELECT copy_id,data FROM inventory_lookup_copies WHERE json_extract(data,'$.ownership')='owned'")).rows.map(r=>{
       const card=JSON.parse(r.data)
-      return {copy_id:r.copy_id,card,id:card.publicId,lock:locks.get(card.publicId)}
+      const lock=locks.get(card.publicId)
+      const receipt=receipts.get(card.publicId)
+      return {copy_id:r.copy_id,card,id:card.publicId,lock:lock?.status,
+        receiptItem:receipt && lock?.order_id==='listing:'+receipt.id ? String(receipt.item || '') : null}
     }).filter(r=>/^[a-f0-9]{16}$/.test(r.id))
     let allocated = 0
     for (const order of remote) {
@@ -140,7 +150,9 @@ async function run({shadow, eventOrder}) {
             const candidates=match(line,inventory,listings.get(line.legacyItemId))
             if (candidates.length) {
               await tx.batch(candidates.map(candidate=>({
-                sql:'INSERT INTO storefront_copy_locks(copy_id,order_id,status) VALUES(?,?,?)',
+                sql:`INSERT INTO storefront_copy_locks(copy_id,order_id,status) VALUES(?,?,?)
+                  ON CONFLICT(copy_id) DO UPDATE SET order_id=excluded.order_id,status=excluded.status
+                  WHERE storefront_copy_locks.status='marketplace'`,
                 args:[candidate.id,'ebay:'+order.orderId+':'+line.lineItemId,'sold'],
               })))
               for (const candidate of candidates) candidate.lock='sold'
@@ -185,7 +197,11 @@ export async function GET(request) {
   const shadow=params.get('mode')==='shadow'
   if (!authorized(request) && !(shadow && await getServerSession(authOptions))) return response({error:'Unauthorized'},401)
   if (!shadow && process.env.EBAY_CLOUD_WRITER!=='enabled') return response({error:'Cloud writer is disabled'},503)
-  try { return response(await run({shadow})) }
+  try {
+    const result=await run({shadow})
+    if (!shadow) console.info('eBay cloud reconciliation completed',result)
+    return response(result)
+  }
   catch(error) { console.error('ebay-cloud reconciliation:',error.message); return response({error:'Cloud reconciliation failed'},503) }
 }
 
