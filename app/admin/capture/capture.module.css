@@ -100,3 +100,14 @@
 .hintFields textarea{min-height:72px}
 .hintGroup{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
 @media(max-width:480px){.hintGroup{grid-template-columns:1fr;gap:0}}
+
+.vn11Target,.vn11Marker{position:fixed;transform:translate(-50%,-50%);border-radius:50%;border:2px solid #d9f49c;color:#d9f49c}
+.vn11Target{z-index:900;width:76px;height:76px;padding:0;background:#10251eaa;touch-action:none}
+.vn11Target:disabled{opacity:.45}
+.vn11Calibration{position:fixed;inset:0;z-index:901;display:grid;align-items:end;justify-items:center;padding:24px;background:#10251eee;color:white;touch-action:none}
+.vn11CalibrationPrompt{padding:20px;border:1px solid #b8cdc6;border-radius:14px;background:#10251e;pointer-events:none}
+.vn11CalibrationPrompt h2{font-size:21px;font-weight:750}
+.vn11CalibrationPrompt p{margin:12px 0}
+.vn11CalibrationPrompt button{pointer-events:auto;background:white;color:#172d38;margin-right:8px;padding:12px 16px;border-radius:8px}
+.vn11Marker{width:26px;height:26px;pointer-events:none;background:#176b50}
+@media(orientation:landscape){.vn11PortraitOnly,.vn11Target,.vn11Calibration{display:none!important}}
