@@ -1,5 +1,6 @@
 'use client'
 import {useEffect,useRef,useState} from 'react'
+import {createPortal} from 'react-dom'
 import {localGet,localPut,localDelete} from '@/lib/captureLocal.mjs'
 import {CHUNK_BYTES,MAX_IMAGE_BYTES} from '@/lib/captureProtocol.mjs'
 import useVoiceNotes from './useVoiceNotes'
@@ -16,7 +17,42 @@ const ALL_TEAMS = [...new Set(Object.values(hintOptions.teams).flat())].sort()
 
 const SIDES = ['front', 'back']
 // Coordinates measured in portrait on the iPad using the remote tap test.
-const VN11_POSITIONS = [['18.3%', '28.1%'], ['47.7%', '38.2%']]
+const VN11_POSITIONS = [[18.3, 28.1], [47.7, 38.2]]
+const VN11_STORAGE_KEY = 'eetee.capture.vn11Positions'
+
+function Vn11Calibration({onSave, onCancel}) {
+ const points = useRef([])
+ const dialog = useRef(null)
+ const [count,setCount] = useState(0)
+ useEffect(() => {dialog.current?.focus({preventScroll:true})}, [])
+
+ function recordTap(event) {
+  if (event.target !== event.currentTarget || event.button !== 0 || points.current.length === 2) return
+  const {left,top,width,height} = event.currentTarget.getBoundingClientRect()
+  if (!width || !height) return
+  const x = event.clientX - left
+  const y = event.clientY - top
+  const previous = points.current[0]
+  // A pointer event and click from the same press must count once.
+  if (previous && Math.hypot(x - previous[0] * width / 100, y - previous[1] * height / 100) < 18) return
+  points.current.push([x / width * 100, y / height * 100])
+  setCount(points.current.length)
+ }
+
+ return <div ref={dialog} tabIndex={-1} className={styles.vn11Calibration} role="dialog" aria-modal="true" aria-label="Calibrate VN11 remote"
+  onPointerDown={recordTap} onClick={recordTap} onKeyDown={event => {if (event.key === 'Escape') onCancel()}}>
+  <div className={styles.vn11CalibrationPrompt}>
+   <h2>Calibrate VN11 remote</h2>
+   <p role="status">{count === 2 ? 'Both tap positions received.' :
+    count === 1 ? 'First tap received. Press the middle OK button again.' :
+     'Press the middle OK button twice while holding the iPad in portrait.'}</p>
+   <button type="button" onClick={onCancel}>Cancel</button>
+   {count === 2 && <button type="button" onClick={() => onSave(points.current)}>Save tap positions</button>}
+  </div>
+  {points.current.map(([x,y],index)=><span key={index} className={styles.vn11Marker} aria-hidden="true"
+   style={{left:x+'%',top:y+'%'}}/>)}
+ </div>
+}
 
 function Photo({asset, label}) {
  const [preview, setPreview] = useState(null)
@@ -61,11 +97,20 @@ export default function CaptureDesk(){
  const current=useRef(null),video=useRef(null),stream=useRef(null),uploading=useRef(false),mutating=useRef(false)
  const [reviewOpen,setReviewOpen]=useState(false)
  const [vn11Enabled,setVn11Enabled]=useState(false)
+ const [vn11Positions,setVn11Positions]=useState(VN11_POSITIONS)
+ const [calibratingVn11,setCalibratingVn11]=useState(false)
  const picker=useRef(null), shutter=useRef(null), remotePrompt=useRef(null)
  const configuringRemote=useRef(false), lastRemotePress=useRef(-Infinity), cameraRequest=useRef(null)
  const [remoteKey,setRemoteKey]=useState(''),[learning,setLearning]=useState(false)
  useEffect(() => {
   try { setRemoteKey(localStorage.getItem('eetee.capture.remoteKey') || '') } catch {}
+  try {
+   const positions = JSON.parse(localStorage.getItem(VN11_STORAGE_KEY) || 'null')
+   if (Array.isArray(positions) && positions.length === 2 && positions.every(pair =>
+    Array.isArray(pair) && pair.length === 2 && pair.every(value => Number.isFinite(value) && value >= 0 && value <= 100))) {
+    setVn11Positions(positions)
+   }
+  } catch {}
  }, [])
  useEffect(() => {
   if (learning) remotePrompt.current?.focus({preventScroll:true})
@@ -77,7 +122,7 @@ export default function CaptureDesk(){
  const voice=useVoiceNotes(session?.id,setError)
  async function save(s){await localPut('active',s);current.current=s;setSession(s)}
 
- const stop=()=>{cameraRequest.current=null;stream.current?.getTracks().forEach(t=>t.stop());stream.current=null;clearLearning();setCamera(false)}
+ const stop=()=>{setCalibratingVn11(false);cameraRequest.current=null;stream.current?.getTracks().forEach(t=>t.stop());stream.current=null;clearLearning();setCamera(false)}
  useEffect(()=>{localGet('active').then(s=>{current.current=s||null;setSession(s||null);setLoaded(true)}).catch(()=>{setError('Local photo storage is unavailable. Use a regular Safari tab and allow website storage.');setLoaded(false)});return()=>{cameraRequest.current=null;stream.current?.getTracks().forEach(t=>t.stop())}},[])
  useEffect(()=>{if(loaded&&session&&!session.finished)upload();const resume=()=>{if(!document.hidden)upload()};window.addEventListener('online',resume);document.addEventListener('visibilitychange',resume);const timer=setInterval(resume,15000);return()=>{window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume);clearInterval(timer)}},[loaded,session?.id])
  useEffect(()=>{const warn=e=>{if(current.current&&!current.current.finished){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[])
@@ -263,6 +308,7 @@ export default function CaptureDesk(){
     shutter.current?.focus({preventScroll:true})
     return
    }
+   if (calibratingVn11) return
    const isCaptureKey = key === 'Enter' || key === ' ' || (!!remoteKey && key === remoteKey)
    if (configuringRemote.current) {
     if (!key || /^(Tab|Escape|Shift|Control|Meta|Alt|CapsLock|Dead|Unidentified)$/.test(key)) return
@@ -376,7 +422,7 @@ export default function CaptureDesk(){
  const canCapture = camera && !busy && !session?.finishPending && !atLimit
  function captureFromVn11() {
   const now = performance.now()
-  if (!canCapture || now - lastRemotePress.current < 250) return
+  if (!canCapture || calibratingVn11 || now - lastRemotePress.current < 350) return
   lastRemotePress.current = now
   capture()
  }
@@ -438,24 +484,30 @@ export default function CaptureDesk(){
     <button ref={shutter} className={styles.shutter} disabled={!camera || busy || session.finishPending || atLimit} onClick={() => {clearLearning();capture()}}>Take {next.side} photo</button>
     {target && <button disabled={busy} onClick={() => setTarget(null)}>Cancel retake</button>}
    </div>
-   <style>{'@media (orientation: landscape) { .vn11-capture-target, .vn11-capture-toggle { display: none; } }'}</style>
+
    {camera && !session.finishPending && <div className={styles.cameraTools}>
-    <button type="button" className="vn11-capture-toggle" aria-pressed={vn11Enabled} onClick={() => {
+    <button type="button" className={styles.vn11PortraitOnly} aria-pressed={vn11Enabled} onClick={() => {
      clearLearning()
      setVn11Enabled(!vn11Enabled)
      if (!vn11Enabled) window.scrollTo(0,0)
     }}>{vn11Enabled ? 'Turn off VN11 remote' : 'Use VN11 remote'}</button>
+    {vn11Enabled && <button type="button" className={styles.vn11PortraitOnly} disabled={busy}
+     onClick={() => setCalibratingVn11(true)}>Calibrate VN11 remote</button>}
    </div>}
-   {vn11Enabled && camera && !session.finishPending && VN11_POSITIONS.map(([left,top]) => (
-    <button key={left} type="button" className="vn11-capture-target" aria-label="Take photo with VN11"
-     disabled={!canCapture} onClick={captureFromVn11}
-     onPointerDown={event => {if (event.pointerType === 'touch') captureFromVn11()}}
-     style={{position:'fixed',zIndex:100,left,top,transform:'translate(-50%, -50%)',
-      width:52,height:52,padding:0,borderRadius:'50%',border:'2px solid #d9f49c',
-      background:'#10251e',color:'#d9f49c',touchAction:'manipulation'}}>
-     <span aria-hidden="true">●</span>
-    </button>
-   ))}
+   {vn11Enabled && camera && !session.finishPending && createPortal(
+    calibratingVn11 ? <Vn11Calibration onCancel={() => setCalibratingVn11(false)} onSave={positions => {
+     setVn11Positions(positions)
+     try { localStorage.setItem(VN11_STORAGE_KEY,JSON.stringify(positions)) } catch {}
+     setCalibratingVn11(false)
+    }}/> : vn11Positions.map(([left,top],index) => (
+     <button key={index} type="button" className={styles.vn11Target} aria-label={`VN11 shutter target ${index + 1}`}
+      disabled={!canCapture} onClick={captureFromVn11}
+      onPointerDown={event => {if (event.button === 0) captureFromVn11()}}
+      style={{left:left+'%',top:top+'%'}}>
+      <span aria-hidden="true">●</span>
+     </button>
+    )), document.body
+   )}
    {!session.finishPending && <div className={styles.captureTray}>
     {!atLimit && <section className={styles.activePair}>
      <h3>Card {activeIndex + 1}{target ? ' · Retake' : ''}</h3>
