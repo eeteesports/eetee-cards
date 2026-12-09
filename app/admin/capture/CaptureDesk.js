@@ -3,10 +3,17 @@ import {useEffect,useRef,useState} from 'react'
 import {localGet,localPut,localDelete} from '@/lib/captureLocal.mjs'
 import {CHUNK_BYTES,MAX_IMAGE_BYTES} from '@/lib/captureProtocol.mjs'
 import useVoiceNotes from './useVoiceNotes'
+import hintOptions from './captureHintOptions.json'
 import styles from './capture.module.css'
 const uuid=()=>crypto.randomUUID()
 async function api(action,data){const r=await fetch('/api/admin/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...data}),signal:AbortSignal.timeout(60000)});let b;try{b=await r.json()}catch{throw Error('Upload interrupted. Retry when connected.')}if(!r.ok)throw Error(r.status===401?'Your login expired. Sign in again, then return here to resume.':b.error||'Upload failed.');return b}
 function base64(bytes){let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s)}
+const EMPTY_HINTS = {release: '', customSet: '', sport: '', team: '', notes: ''}
+const OTHER_SET = '__other__'
+const MAX_HINT_LENGTH = 2000
+const SPORTS = Object.keys(hintOptions.teams)
+const ALL_TEAMS = [...new Set(Object.values(hintOptions.teams).flat())].sort()
+
 const SIDES = ['front', 'back']
 // Coordinates measured in portrait on the iPad using the remote tap test.
 const VN11_POSITIONS = [['18.3%', '28.1%'], ['47.7%', '38.2%']]
@@ -50,7 +57,7 @@ function CapturePair({card, number, activeSide, canRetake, onRetake}) {
 }
 
 export default function CaptureDesk(){
- const [session,setSession]=useState(null),[loaded,setLoaded]=useState(false),[name,setName]=useState(''),[hints,setHints]=useState(''),[error,setError]=useState(''),[progress,setProgress]=useState(''),[camera,setCamera]=useState(false),[resolution,setResolution]=useState(''),[busy,setBusy]=useState(false),[target,setTarget]=useState(null)
+ const [session,setSession]=useState(null),[loaded,setLoaded]=useState(false),[name,setName]=useState(''),[hints,setHints]=useState(EMPTY_HINTS),[error,setError]=useState(''),[progress,setProgress]=useState(''),[camera,setCamera]=useState(false),[resolution,setResolution]=useState(''),[busy,setBusy]=useState(false),[target,setTarget]=useState(null)
  const current=useRef(null),video=useRef(null),stream=useRef(null),uploading=useRef(false),mutating=useRef(false)
  const [reviewOpen,setReviewOpen]=useState(false)
  const [vn11Enabled,setVn11Enabled]=useState(false)
@@ -74,7 +81,36 @@ export default function CaptureDesk(){
  useEffect(()=>{localGet('active').then(s=>{current.current=s||null;setSession(s||null);setLoaded(true)}).catch(()=>{setError('Local photo storage is unavailable. Use a regular Safari tab and allow website storage.');setLoaded(false)});return()=>{cameraRequest.current=null;stream.current?.getTracks().forEach(t=>t.stop())}},[])
  useEffect(()=>{if(loaded&&session&&!session.finished)upload();const resume=()=>{if(!document.hidden)upload()};window.addEventListener('online',resume);document.addEventListener('visibilitychange',resume);const timer=setInterval(resume,15000);return()=>{window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume);clearInterval(timer)}},[loaded,session?.id])
  useEffect(()=>{const warn=e=>{if(current.current&&!current.current.finished){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[])
- async function start(){if(mutating.current)return;mutating.current=true;setBusy(true);setError('');try{await save({id:uuid(),name:name.trim()||'Cards · '+new Date().toLocaleDateString(),hints,cards:[],finished:false});navigator.storage?.persist?.().catch(()=>{});await upload()}catch(e){setError(e.message)}finally{mutating.current=false;setBusy(false)}}
+ const selectedSet = hintOptions.releases[hints.release]
+ const effectiveSport = selectedSet?.sport || hints.sport
+ const teamOptions = hintOptions.teams[effectiveSport] || ALL_TEAMS
+
+ function changeHintScope(release, sport) {
+  const setSport = hintOptions.releases[release]?.sport
+  const teams = hintOptions.teams[setSport || sport] || ALL_TEAMS
+  setHints(previous => ({
+   ...previous,
+   release,
+   sport: setSport && sport !== setSport ? '' : sport,
+   team: teams.includes(previous.team) ? previous.team : '',
+  }))
+ }
+
+ function newSession() {
+  const release = hints.release === OTHER_SET ? hints.customSet.trim() : hints.release
+  if (hints.release === OTHER_SET && !release) throw Error('Enter the set name or clear the Set selection.')
+  const details = [
+   release && 'Release: ' + release,
+   selectedSet?.season && 'Season: ' + selectedSet.season,
+   effectiveSport && 'Sport: ' + effectiveSport,
+   hints.team && 'Team: ' + hints.team,
+   hints.notes.trim(),
+  ].filter(Boolean).join('\n')
+  if (details.length > MAX_HINT_LENGTH) throw Error('Shorten the notes so the session hints fit within 2,000 characters.')
+  return {id:uuid(), name:name.trim() || new Date().toLocaleString(), hints:details, cards:[], finished:false}
+ }
+
+ async function start(){if(mutating.current)return;mutating.current=true;setBusy(true);setError('');try{await save(newSession());navigator.storage?.persist?.().catch(()=>{});await upload()}catch(e){setError(e.message)}finally{mutating.current=false;setBusy(false)}}
  async function importPhotos(event) {
   const files = Array.from(event.target.files)
   event.target.value = ''
@@ -93,6 +129,7 @@ export default function CaptureDesk(){
   setError('')
   const staged = [], cards = []
   try {
+   const batch = existing || newSession()
    for (const [index,file] of files.entries()) {
     setProgress(`Preparing photo ${index + 1} of ${files.length}`)
     const url = URL.createObjectURL(file)
@@ -119,7 +156,7 @@ export default function CaptureDesk(){
      cards.at(-1)[index % 2 ? 'back' : 'front'] = {id,sha256,bytes:blob.size,mime:blob.type,width:image.naturalWidth,height:image.naturalHeight,received:false,capturedAt:file.lastModified}
     } finally { URL.revokeObjectURL(url) }
    }
-   await save(existing ? {...existing,cards} : {id:uuid(),name:name.trim() || 'Cards · '+new Date().toLocaleDateString(),hints,cards,finished:false})
+   await save({...batch,cards})
   } catch (error) {
    await Promise.allSettled(staged.map(id => localDelete('asset:'+id)))
    setError(error.message)
@@ -347,13 +384,46 @@ export default function CaptureDesk(){
  const batchSummary = <div className={styles.summary}><div><small>SESSION</small><h2>{session?.name}</h2></div><strong>{pairedCount} complete {pairedCount === 1 ? 'card' : 'cards'} <span> / </span> {received} of {photos.length} images received</strong><span className={styles.badge}>{session?.finished?'Ready for intake':session?.finishPending?'Confirming receipt':'Capturing'}</span></div>
 
  return <section className={styles.desk}><header className={styles.heading}><div><h1>Capture</h1><p>Start a batch with your scanner, camera, or existing photos.</p></div><div className={styles.headingLinks} id="recent-batches"><a href="/admin/processing">View batch processing</a></div></header>
- {!loaded?<p>Opening saved captures…</p>:!session?<div className={styles.start}><h2>Start a capture session</h2><label>Session name<input value={name} maxLength={120} onChange={e=>setName(e.target.value)} placeholder="2026 Heritage · new arrivals"/></label><label>Set hints or notes <small>optional</small><textarea value={hints} maxLength={2000} onChange={e=>setHints(e.target.value)} placeholder="Anything useful for identifying these cards"/></label><div className={styles.captureMethods}><button className={styles.primary} disabled={busy} onClick={start}>Live camera</button>
+ {!loaded?<p>Opening saved captures…</p>:!session?<div className={styles.start}><h2>Start a capture session</h2><label>Session title <small>optional</small>
+  <input value={name} maxLength={120} onChange={e=>setName(e.target.value)} placeholder="Uses the date and time if blank"/>
+ </label>
+ <fieldset className={styles.hintFields} disabled={busy}>
+  <legend>Session hints <small>optional</small></legend>
+  <label>Set
+   <select value={hints.release} onChange={e=>changeHintScope(e.target.value,hints.sport)}>
+    <option value="">No set selected</option>
+    {Object.keys(hintOptions.releases).map(release=><option key={release}>{release}</option>)}
+    <option value={OTHER_SET}>Not listed / Other</option>
+   </select>
+  </label>
+  {hints.release === OTHER_SET && <label>Set name
+   <input value={hints.customSet} maxLength={160} onChange={e=>setHints({...hints,customSet:e.target.value})}/>
+  </label>}
+  <div className={styles.hintGroup}>
+   <label>Sport
+    <select value={hints.sport} onChange={e=>changeHintScope(hints.release,e.target.value)}>
+     <option value="">{selectedSet?.sport ? selectedSet.sport + ' (from set)' : 'No sport selected'}</option>
+     {(selectedSet?.sport ? [selectedSet.sport] : SPORTS).map(sport=><option key={sport}>{sport}</option>)}
+    </select>
+   </label>
+   <label>Team
+    <select value={hints.team} onChange={e=>setHints({...hints,team:e.target.value})}>
+     <option value="">No team selected</option>
+     {teamOptions.map(team=><option key={team}>{team}</option>)}
+    </select>
+   </label>
+  </div>
+  <label>Notes
+   <textarea value={hints.notes} maxLength={MAX_HINT_LENGTH} onChange={e=>setHints({...hints,notes:e.target.value})} placeholder="Any other details about this batch"/>
+  </label>
+ </fieldset>
+ <div className={styles.captureMethods}><button className={styles.primary} disabled={busy} onClick={start}>Live camera</button>
  <input ref={picker} type="file" accept="image/*" multiple hidden onChange={importPhotos}/>
  <button disabled={busy} onClick={()=>picker.current.click()}>Select existing photos</button><a href="/admin/scan">fi-7160 scanner <small>via eetee Scan on Mac</small></a></div>
  <p>Choose both sides of each card. Numbered Camera photos are paired by filename. For other photos, select in front/back order.</p>
  {busy && <p role="status">{progress}</p>}</div>:<>
  {session.finished && batchSummary}
- {session.finished?<div className={styles.success}><h2>Safely received ✓</h2><p>{cards.length} cards · {photos.length} images. Your session is ready for intake. Identification and valuation have not run yet.</p><a href="/admin/processing">View batch processing</a> <button className={styles.primary} onClick={async()=>{await localDelete('active');current.current=null;setSession(null);setReviewOpen(false);setProgress('');setName('');setHints('')}}>Capture another session</button></div>:<div className={styles.captureGrid}>
+ {session.finished?<div className={styles.success}><h2>Safely received ✓</h2><p>{cards.length} cards · {photos.length} images. Your session is ready for intake. Identification and valuation have not run yet.</p><a href="/admin/processing">View batch processing</a> <button className={styles.primary} onClick={async()=>{await localDelete('active');current.current=null;setSession(null);setReviewOpen(false);setProgress('');setName('');setHints(EMPTY_HINTS)}}>Capture another session</button></div>:<div className={styles.captureGrid}>
   <div className={styles.cameraPanel}>
    <div className={styles.viewfinder} style={{maxWidth:'72svh',marginInline:'auto'}}>
     <video ref={video} playsInline muted autoPlay/>
