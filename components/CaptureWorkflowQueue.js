@@ -47,7 +47,7 @@ function Flag({item}) {
     <h2>{item.player || 'Unidentified card'} {item.number ? '· #' + item.number : ''}</h2>
     <p className={styles.note}>{item.batch}</p>
     <p>{item.issue}</p>
-    <Link className={styles.inlineAction} href={'/admin/inventory?' + new URLSearchParams({batch:item.batchId,copy:item.copyId})}>Open exact card</Link>
+    {item.hasInventory!==false&&<Link className={styles.inlineAction} href={'/admin/inventory?' + new URLSearchParams({batch:item.batchId,copy:item.copyId})}>Open exact card</Link>}
    </div>
   </article>
  )
