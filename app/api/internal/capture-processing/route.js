@@ -3,6 +3,7 @@ import { getTurso } from '@/lib/db'
 import { captureStore } from '@/lib/captureStore.mjs'
 import { expireCapturePreparationLeases, prepareNextCapture } from '@/lib/capturePreparation.mjs'
 
+import { prepareRecognitionQueue, recognizeNextCapture } from '@/lib/captureRecognition.mjs'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
@@ -27,10 +28,15 @@ export async function GET(request) {
     const deadline = Date.now() + 40_000
 
     // Bound work per invocation. Expired leases are picked up on a later run.
-    for (let i = 0; i < 24 && Date.now() < deadline; i += 3) {
+    for (let i = 0; i < 12 && Date.now() < deadline - 22000; i += 3) {
       const wave = await Promise.all(Array.from({ length: 3 }, () => prepareNextCapture(db, captures)))
       for (const status of wave) results[status] = (results[status] || 0) + 1
       if (wave.includes('empty')) break
+    }
+    await prepareRecognitionQueue(db)
+    if (Date.now() < deadline - 15000) {
+      const reviewed = await Promise.all(Array.from({length:3},()=>recognizeNextCapture(db)))
+      for (const status of reviewed) results[status]=(results[status]||0)+1
     }
     return Response.json({ queued, results }, { headers })
   } catch (error) {
