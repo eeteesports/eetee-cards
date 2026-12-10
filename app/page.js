@@ -1,4 +1,6 @@
+import sharp from 'sharp'
 import PublicShop from '@/components/PublicShop'
+import {isPersonalCollection} from '@/lib/collectionScope.mjs'
 import {getTurso} from '@/lib/db'
 import {shopCatalog} from '@/lib/storefrontOrders'
 
@@ -10,11 +12,10 @@ export const metadata = {
 
 const DAY = 86400000
 
-function rankHighlights(cards, additions, now) {
-  const dates = new Map(additions.map(row => [row.id, Date.parse(row.addedAt)]))
+function rankHighlights(cards, now) {
   const candidates = cards.flatMap(card => {
-    const added = dates.get(card.id)
-    if (!card.front || !card.player || !card.sport || !(added >= now - 45 * DAY && added <= now)) return []
+    const added = Date.parse(card.created)
+    if ((!card.front && !card.photoRef) || !card.player || !card.sport || !(added >= now - 45 * DAY && added <= now)) return []
     const run = Number(card.printRun || String(card.serial || '').match(/\/(\d+)$/)?.[1])
     const rarity = run > 0 ? (run <= 25 ? 7 : run <= 99 ? 4 : 1) : 0
     const value = Math.min(8, Math.log2(1 + (card.priceCents || 0) / 500) * 2)
@@ -29,7 +30,7 @@ function rankHighlights(cards, additions, now) {
     for (const candidate of candidates) {
       const {card} = candidate
       const sport = card.sport.trim().toLowerCase()
-      const identity = card.listingId || card.id
+      const identity = [sport, card.player, card.year, card.brand, card.set, card.number, card.parallel, card.grader, card.grade].join('|').toLowerCase()
       if (identities.has(identity) || (requireNewSport && sports.has(sport))) continue
       selected.push(candidate)
       sports.add(sport)
@@ -42,25 +43,57 @@ function rankHighlights(cards, additions, now) {
 
 async function RecentlyAdded({cards}) {
   const now = Date.now()
-  let additions
+  let highlights
   try {
-    const result = await getTurso().execute({
-      sql: `SELECT json_extract(c.data, '$.publicId') AS id, MAX(json_extract(c.data, '$.created')) AS addedAt
+    const db = getTurso()
+    const catalog = new Map(cards.map(card => [card.id, card]))
+    const result = await db.execute({
+      sql: `SELECT c.source_id, c.copy_id, c.data, e.data AS edits,
+          EXISTS(SELECT 1 FROM inventory_lookup_images i WHERE i.source_id = c.source_id AND i.copy_id = c.copy_id AND i.side = 'front') AS hasPhoto
         FROM inventory_lookup_copies c
         LEFT JOIN storefront_copy_locks l ON l.copy_id = json_extract(c.data, '$.publicId')
+        LEFT JOIN storefront_card_edits e ON e.card_id = json_extract(c.data, '$.publicId')
         WHERE json_extract(c.data, '$.ownership') = 'owned'
           AND json_extract(c.data, '$.created') >= ?
-          AND COALESCE(l.status, '') NOT IN ('sold', 'gifted')
-        GROUP BY 1`,
+          AND COALESCE(json_extract(c.data, '$.marketplaceStatus'), '') NOT IN ('sold', 'gifted', 'traded', 'removed')
+          AND COALESCE(l.status, '') NOT IN ('sold', 'gifted')`,
       args: [new Date(now - 45 * DAY).toISOString().slice(0, 10)],
     })
-    additions = result.rows
+    const candidates = result.rows.flatMap(row => {
+      const copy = JSON.parse(row.data)
+      if (!copy.publicId) return []
+      const listed = catalog.get(copy.publicId)
+      const facts = {...copy, ...listed, ...(row.edits ? JSON.parse(row.edits) : {})}
+      const disposition = String(facts.disposition || facts.sellingDisposition || facts.selling_disposition || '').toLowerCase()
+      if (isPersonalCollection(facts) || ['hold', 'not for sale', 'not_for_sale'].includes(disposition) || /^(unidentified|unknown)\b/i.test(facts.player || '')) return []
+      return [{
+        ...facts,
+        id: copy.publicId,
+        year: facts.year || copy.season,
+        created: copy.created,
+        priceCents: Number(facts.value) > 0 ? Number(facts.value) * 100 : listed?.priceCents || 0,
+        front: listed?.front,
+        photoRef: row.hasPhoto ? [row.source_id, row.copy_id] : null,
+      }]
+    })
+    const selected = rankHighlights(candidates, now)
+    highlights = (await Promise.all(selected.map(async entry => {
+      if (entry.card.front) return entry
+      const photo = (await db.execute({
+        sql: "SELECT data FROM inventory_lookup_images WHERE source_id = ? AND copy_id = ? AND side = 'front'",
+        args: entry.card.photoRef,
+      })).rows[0]
+      if (!photo?.data) return null
+      const image = await sharp(Buffer.from(photo.data, 'base64')).rotate()
+        .resize({width: 300, height: 400, fit: 'inside', withoutEnlargement: true})
+        .webp({quality: 78}).toBuffer().catch(() => null)
+      return image ? {...entry, card: {...entry.card, front: 'data:image/webp;base64,' + image.toString('base64')}} : null
+    }))).filter(Boolean)
   } catch {
     console.warn('Storefront recent inventory highlights unavailable.')
     return null
   }
 
-  const highlights = rankHighlights(cards, additions, now)
   if (!highlights.length) return null
 
   return (
