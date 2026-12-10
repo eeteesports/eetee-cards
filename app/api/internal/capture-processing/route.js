@@ -1,0 +1,40 @@
+import { timingSafeEqual } from 'node:crypto'
+import { getTurso } from '@/lib/db'
+import { captureStore } from '@/lib/captureStore.mjs'
+import { expireCapturePreparationLeases, prepareNextCapture } from '@/lib/capturePreparation.mjs'
+
+export const dynamic = 'force-dynamic'
+export const maxDuration = 60
+
+function authorized(request) {
+  const secret = process.env.CRON_SECRET
+  if (!secret) return false
+  const expected = Buffer.from('Bearer ' + secret)
+  const actual = Buffer.from(request.headers.get('authorization') || '')
+  return actual.length === expected.length && timingSafeEqual(actual, expected)
+}
+
+export async function GET(request) {
+  const headers = { 'Cache-Control': 'no-store' }
+  if (!authorized(request)) return Response.json({ error: 'Unauthorized' }, { status: 401, headers })
+
+  try {
+    const db = getTurso()
+    const captures = captureStore(db)
+    const queued = (await captures.enqueueReceived()).rowsAffected
+    await expireCapturePreparationLeases(db)
+    const results = {}
+    const deadline = Date.now() + 40_000
+
+    // Bound work per invocation. Expired leases are picked up on a later run.
+    for (let i = 0; i < 24 && Date.now() < deadline; i += 3) {
+      const wave = await Promise.all(Array.from({ length: 3 }, () => prepareNextCapture(db, captures)))
+      for (const status of wave) results[status] = (results[status] || 0) + 1
+      if (wave.includes('empty')) break
+    }
+    return Response.json({ queued, results }, { headers })
+  } catch (error) {
+    console.error('Capture photo preparation:', error.message)
+    return Response.json({ error: 'Capture preparation will retry.' }, { status: 503, headers })
+  }
+}
