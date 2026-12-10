@@ -3,7 +3,7 @@ import { getTurso } from '@/lib/db'
 import { captureStore } from '@/lib/captureStore.mjs'
 import { expireCapturePreparationLeases, prepareNextCapture } from '@/lib/capturePreparation.mjs'
 
-import { prepareRecognitionQueue, recognizeNextCapture } from '@/lib/captureRecognition.mjs'
+import { applySavedCaptureValuations, prepareRecognitionQueue, recognizeNextCapture } from '@/lib/captureRecognition.mjs'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
@@ -34,11 +34,13 @@ export async function GET(request) {
       if (wave.includes('empty')) break
     }
     await prepareRecognitionQueue(db)
-    if (Date.now() < deadline - 15000) {
+    const resumed = await applySavedCaptureValuations(db)
+    for (let i=0;i<12 && Date.now()<deadline-22000;i+=3) {
       const reviewed = await Promise.all(Array.from({length:3},()=>recognizeNextCapture(db)))
       for (const status of reviewed) results[status]=(results[status]||0)+1
+      if (reviewed.includes('empty')) break
     }
-    return Response.json({ queued, results }, { headers })
+    return Response.json({ queued, resumed, results }, { headers })
   } catch (error) {
     console.error('Capture photo preparation:', error.message)
     return Response.json({ error: 'Capture preparation will retry.' }, { status: 503, headers })
