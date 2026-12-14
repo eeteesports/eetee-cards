@@ -11,10 +11,19 @@ export function useOwnerQueue(endpoint, refreshMs = 0) {
   if (inFlight.current) return
   const controller = new AbortController()
   inFlight.current = controller
+  const timer=setTimeout(()=>{
+   if(inFlight.current===controller){
+    controller.abort()
+    inFlight.current=null
+    setLoading(false)
+    setError('Refresh timed out. Saved data is unchanged. Please retry.')
+   }
+  },30000)
   setLoading(true)
   try {
    const response = await fetch(endpoint, {cache:'no-store', signal:controller.signal})
-   const result = await response.json()
+   if(response.status===401)throw Error('Sign in again to refresh this view.')
+   const result = await response.json().catch(()=>{throw Error('The server did not finish this refresh. Please retry.')})
    if (!response.ok) throw Error(result.error)
    if (!controller.signal.aborted) {
     setData(result)
@@ -23,6 +32,7 @@ export function useOwnerQueue(endpoint, refreshMs = 0) {
   } catch (err) {
    if (!controller.signal.aborted) setError(err.message || 'Could not load this view.')
   } finally {
+   clearTimeout(timer)
    if (inFlight.current === controller) {
     inFlight.current = null
     setLoading(false)

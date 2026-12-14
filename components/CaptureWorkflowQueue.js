@@ -1,8 +1,46 @@
 'use client'
 
 import Link from 'next/link'
+import {useEffect,useState} from 'react'
+import {localGet} from '../lib/captureLocal.mjs'
 import {useOwnerQueue} from './useOwnerQueue'
 import styles from './WorkflowQueues.module.css'
+
+function DeviceBatches({cloud}) {
+ const [saved,setSaved]=useState([])
+ const [failed,setFailed]=useState(false)
+ useEffect(()=>{
+  let active=true
+  Promise.all([localGet('active'),localGet('paused')]).then(([current,paused])=>{
+   if(!active)return
+   setSaved([current,...(paused||[])].filter(batch=>batch?.cards?.length&&!batch.finished)
+    .map(batch=>({...batch,paused:batch!==current})))
+   setFailed(false)
+  }).catch(()=>{if(active)setFailed(true)})
+  return ()=>{active=false}
+ },[cloud])
+ if(failed)return <p className={styles.error}>Could not check drafts on this device. Open Capture in the original browser to retry.</p>
+ if(!saved.length)return null
+ return <section className={styles.rows} aria-label="Drafts on this device" style={{marginBottom:20}}>
+  <h2>Saved on this device</h2>
+  {saved.map(batch=>{
+   const uploaded=cloud?.find(s=>s.id===batch.id)
+   const photos=batch.cards.flatMap(c=>[c.front,c.back]).filter(Boolean)
+   const pairs=batch.cards.filter(c=>c.front&&c.back).length
+   const received=photos.filter(a=>a.received).length
+   return <article className={styles.panel} key={batch.id}>
+    <header className={styles.batchHeader}>
+     <h2>{batch.name}</h2>
+     <strong>{uploaded&&!uploaded.captureOpen?'Receipt pending on device':batch.paused?'Paused':batch.submitRequested?'Waiting for upload':'In progress'}</strong>
+    </header>
+    <p>{pairs} complete {pairs===1?'card':'cards'} · {photos.length} photos saved · {received} confirmed on this device</p>
+    <p className={styles.note}>{batch.paused?'Resume this saved batch in Capture to continue.':'Keep Capture open until you see the receipt. You can download a backup there.'}</p>
+    <Link className={styles.inlineAction} href="/admin/capture">Open Capture</Link>
+   </article>
+  })}
+  <h2>Cloud batches</h2>
+ </section>
+}
 
 function Batch({batch}) {
  const query = new URLSearchParams({batch:batch.id})
@@ -69,6 +107,7 @@ export default function CaptureWorkflowQueue({mode, batch = ''}) {
     </div>
    </header>
    {error && <p role="alert" className={styles.error}>{error}</p>}
+   {!flagged && <DeviceBatches cloud={data?.batches}/>}
    {!data && loading && <p role="status">Loading {flagged ? 'flagged cards' : 'batches'}…</p>}
    {flagged && <>
     {batch && <Link className={styles.inlineAction} href="/admin/flagged">Show flags from all batches</Link>}
@@ -92,7 +131,7 @@ export default function CaptureWorkflowQueue({mode, batch = ''}) {
    </>}
    {!flagged && <>
     <div className={styles.rows}>{data?.batches.map(item => <Batch key={item.id} batch={item}/>)}</div>
-    {data?.batches.length === 0 && <p className={styles.panel}>No capture batches received yet.</p>}
+    {data?.batches.length === 0 && <p className={styles.panel}>No batches have reached the server yet.</p>}
    </>}
   </section>
  )
