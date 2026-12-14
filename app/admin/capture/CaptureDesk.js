@@ -2,8 +2,8 @@
 import {useEffect,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import {localGet,localPut,localDelete} from '@/lib/captureLocal.mjs'
-import {backup} from './backup.mjs'
-import {updateDraft} from './draftStore.mjs'
+import {backup,readBackup} from './backup.mjs'
+import {updateDraft,restoreDraft} from './draftStore.mjs'
 import {paired, nextPhoto, applyReceipt, sendPhoto, confirmBatch} from './transfer.mjs'
 import {MAX_IMAGE_BYTES} from '@/lib/captureProtocol.mjs'
 import useVoiceNotes from './useVoiceNotes'
@@ -115,6 +115,7 @@ export default function CaptureDesk(){
  const [vn11Enabled,setVn11Enabled]=useState(false)
  const [vn11Positions,setVn11Positions]=useState(VN11_POSITIONS)
  const [calibratingVn11,setCalibratingVn11]=useState(false)
+ const restorePicker=useRef(null)
  const picker=useRef(null), shutter=useRef(null), remotePrompt=useRef(null)
  const configuringRemote=useRef(false), lastRemotePress=useRef(-Infinity), cameraRequest=useRef(null)
  const [remoteKey,setRemoteKey]=useState(''),[learning,setLearning]=useState(false)
@@ -415,6 +416,19 @@ export default function CaptureDesk(){
    setSyncError(e.message)
   }finally{uploading.current=false}
  }
+ async function restoreBackup(event){
+  const file=event.target.files?.[0]
+  event.target.value=''
+  if(!file||mutating.current||switching.current||current.current)return
+  mutating.current=true;setBusy(true);setError('')
+  try{
+   const draft=await readBackup(file,setProgress)
+   const restored=await restoreDraft(draft)
+   current.current=restored;setSession(restored)
+   setProgress('Restored from backup. Review the pairs before finishing.')
+  }catch(e){setError(e.message)}
+  finally{mutating.current=false;setBusy(false)}
+ }
  async function saveBackup(){
   if(exporting.current||finishing.current||switching.current||mutating.current||voice.pending)return
   exporting.current=true;setBusy(true);setExportStatus('Preparing backup…')
@@ -515,6 +529,8 @@ export default function CaptureDesk(){
  <input ref={picker} type="file" accept="image/*" multiple hidden onChange={importPhotos}/>
  <button disabled={busy} onClick={()=>picker.current.click()}>Select existing photos</button><a href="/admin/scan">fi-7160 scanner <small>via eetee Scan on Mac</small></a></div>
  <p>Choose both sides of each card. Numbered Camera photos are paired by filename. For other photos, select in front/back order.</p>
+ <input ref={restorePicker} type="file" accept=".zip,application/zip" hidden onChange={restoreBackup}/>
+ <button disabled={busy} onClick={()=>restorePicker.current.click()}>Restore eetee backup</button>
  {drafts.length>0 && <><h3>Saved on this device</h3>{drafts.map(d=><button key={d.id} disabled={busy} onClick={()=>switchBatch(d.id)}>Resume {d.name} · {d.cards.length} cards</button>)}</>}
  {busy && <p role="status">{progress}</p>}</div>:<>
  {session.finished && batchSummary}

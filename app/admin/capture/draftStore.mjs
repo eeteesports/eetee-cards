@@ -59,3 +59,25 @@ export function writeRecording(sessionId,clip,data){
   }
  })
 }
+
+// One transaction: storage exhaustion or a duplicate preserves every prior
+// local record. Original IDs let the server resume partially delivered photos.
+export function restoreDraft({session,records}){
+ return new Promise((resolve,reject)=>{
+  const open=indexedDB.open('eetee-camera-inbox',1)
+  open.onerror=()=>reject(open.error)
+  open.onsuccess=()=>{
+   const db=open.result,tx=db.transaction('records','readwrite'),store=tx.objectStore('records')
+   const paused=store.get('paused')
+   paused.onsuccess=()=>{
+    if(paused.result?.some(d=>d.id===session.id))return tx.abort()
+    try{
+     store.add(session,'active')
+     for(const [key,value] of records)store.add(value,key)
+    }catch{tx.abort()}
+   }
+   tx.onabort=()=>{db.close();reject(Error('Could not restore. Check for an existing draft or limited device storage. Your backup is unchanged.'))}
+   tx.oncomplete=()=>{db.close();resolve(session)}
+  }
+ })
+}
