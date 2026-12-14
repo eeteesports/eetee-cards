@@ -31,10 +31,10 @@ function DeviceBatches({cloud}) {
    return <article className={styles.panel} key={batch.id}>
     <header className={styles.batchHeader}>
      <h2>{batch.name}</h2>
-     <strong>{uploaded&&!uploaded.captureOpen?'Receipt pending on device':batch.paused?'Paused':batch.submitRequested?'Waiting for upload':'In progress'}</strong>
+     <strong>{uploaded&&!uploaded.captureOpen?'Receipt pending on device':batch.submitRequested?'Waiting for upload':batch.paused?'Paused':'In progress'}</strong>
     </header>
     <p>{pairs} complete {pairs===1?'card':'cards'} · {photos.length} photos saved · {received} confirmed on this device</p>
-    <p className={styles.note}>{batch.paused?'Resume this saved batch in Capture to continue.':'Keep Capture open until you see the receipt. You can download a backup there.'}</p>
+    <p className={styles.note}>{batch.paused&&!batch.submitRequested?'Resume this saved batch in Capture to continue.':'Keep Capture open until you see the receipt. You can download a backup there.'}</p>
     <Link className={styles.inlineAction} href="/admin/capture">Open Capture</Link>
    </article>
   })}
