@@ -2,13 +2,26 @@
 import {useEffect,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import {localGet,localPut,localDelete} from '@/lib/captureLocal.mjs'
-import {CHUNK_BYTES,MAX_IMAGE_BYTES} from '@/lib/captureProtocol.mjs'
+import {backup} from './backup.mjs'
+import {updateDraft} from './draftStore.mjs'
+import {paired, nextPhoto, applyReceipt, sendPhoto, confirmBatch} from './transfer.mjs'
+import {MAX_IMAGE_BYTES} from '@/lib/captureProtocol.mjs'
 import useVoiceNotes from './useVoiceNotes'
 import hintOptions from './captureHintOptions.json'
 import styles from './capture.module.css'
 const uuid=()=>crypto.randomUUID()
-async function api(action,data){const r=await fetch('/api/admin/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...data}),signal:AbortSignal.timeout(60000)});let b;try{b=await r.json()}catch{throw Error('Upload interrupted. Retry when connected.')}if(!r.ok)throw Error(r.status===401?'Your login expired. Sign in again, then return here to resume.':b.error||'Upload failed.');return b}
-function base64(bytes){let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s)}
+async function api(action,data) {
+ const controller=new AbortController()
+ const timer=setTimeout(()=>controller.abort(),60000)
+ try {
+  const r=await fetch('/api/admin/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...data}),signal:controller.signal})
+  if(r.status===401)throw Error('Sign in again and reopen Capture on this device.')
+  if(r.status===503)throw Error('Cloud storage is unavailable. Upload will retry while Capture is open.')
+  const body=await r.json().catch(()=>{throw Error('Upload interrupted. Reconnect to resume.')})
+  if(!r.ok)throw Error(body.error||'Upload failed.')
+  return body
+ }finally{clearTimeout(timer)}
+}
 const EMPTY_HINTS = {release: '', customSet: '', sport: '', team: '', notes: ''}
 const OTHER_SET = '__other__'
 const MAX_HINT_LENGTH = 2000
@@ -95,6 +108,9 @@ function CapturePair({card, number, activeSide, canRetake, onRetake}) {
 export default function CaptureDesk(){
  const [session,setSession]=useState(null),[loaded,setLoaded]=useState(false),[name,setName]=useState(''),[hints,setHints]=useState(EMPTY_HINTS),[error,setError]=useState(''),[progress,setProgress]=useState(''),[camera,setCamera]=useState(false),[resolution,setResolution]=useState(''),[busy,setBusy]=useState(false),[target,setTarget]=useState(null)
  const current=useRef(null),video=useRef(null),stream=useRef(null),uploading=useRef(false),mutating=useRef(false)
+ const [drafts,setDrafts]=useState([]),[syncError,setSyncError]=useState('')
+ const exporting=useRef(false),[exportStatus,setExportStatus]=useState('')
+ const switching=useRef(false), finishing=useRef(false), retryAt=useRef(0), failures=useRef(0)
  const [reviewOpen,setReviewOpen]=useState(false)
  const [vn11Enabled,setVn11Enabled]=useState(false)
  const [vn11Positions,setVn11Positions]=useState(VN11_POSITIONS)
@@ -120,11 +136,31 @@ export default function CaptureDesk(){
   setLearning(false)
  }
  const voice=useVoiceNotes(session?.id,setError)
- async function save(s){await localPut('active',s);current.current=s;setSession(s)}
-
+ async function save(s){
+  const {session:next}=await updateDraft(current.current,s)
+  current.current=next
+  setSession(next)
+ }
+ async function switchBatch(resumeId=null){
+  if(exporting.current||mutating.current||switching.current||finishing.current||voice.pending)return
+  switching.current=true
+  setBusy(true)
+  try{
+   await voice.stop()
+   stop()
+   while(uploading.current)await new Promise(resolve=>setTimeout(resolve,30))
+   const result=await updateDraft(current.current,null,resumeId)
+   current.current=result.session
+   setDrafts(result.drafts)
+   setSession(result.session)
+   setTarget(null);setExportStatus('');setReviewOpen(false);setProgress('');setError('');setSyncError('')
+   setName('');setHints(EMPTY_HINTS);retryAt.current=0;failures.current=0
+  }catch(e){setError(e.message)}
+  finally{switching.current=false;setBusy(false)}
+ }
  const stop=()=>{setCalibratingVn11(false);cameraRequest.current=null;stream.current?.getTracks().forEach(t=>t.stop());stream.current=null;clearLearning();setCamera(false)}
- useEffect(()=>{localGet('active').then(s=>{current.current=s||null;setSession(s||null);setLoaded(true)}).catch(()=>{setError('Local photo storage is unavailable. Use a regular Safari tab and allow website storage.');setLoaded(false)});return()=>{cameraRequest.current=null;stream.current?.getTracks().forEach(t=>t.stop())}},[])
- useEffect(()=>{if(loaded&&session&&!session.finished)upload();const resume=()=>{if(!document.hidden)upload()};window.addEventListener('online',resume);document.addEventListener('visibilitychange',resume);const timer=setInterval(resume,15000);return()=>{window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume);clearInterval(timer)}},[loaded,session?.id])
+ useEffect(()=>{Promise.all([localGet('active'),localGet('paused')]).then(([s,paused])=>{setDrafts(paused||[]);current.current=s||null;setSession(s||null);setLoaded(true)}).catch(()=>{setError('Local photo storage is unavailable. Use a regular Safari tab and allow website storage.');setLoaded(false)});return()=>{cameraRequest.current=null;stream.current?.getTracks().forEach(t=>t.stop())}},[])
+ useEffect(()=>{if(loaded&&session&&!session.finished)upload();const resume=event=>{if(!document.hidden)upload(!!event)};window.addEventListener('online',resume);document.addEventListener('visibilitychange',resume);const timer=setInterval(resume,15000);return()=>{window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume);clearInterval(timer)}},[loaded,session?.id])
  useEffect(()=>{const warn=e=>{if(current.current&&!current.current.finished){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[])
  const selectedSet = hintOptions.releases[hints.release]
  const effectiveSport = selectedSet?.sport || hints.sport
@@ -155,7 +191,7 @@ export default function CaptureDesk(){
   return {id:uuid(), name:name.trim() || new Date().toLocaleString(), hints:details, cards:[], finished:false}
  }
 
- async function start(){if(mutating.current)return;mutating.current=true;setBusy(true);setError('');try{await save(newSession());navigator.storage?.persist?.().catch(()=>{});await upload()}catch(e){setError(e.message)}finally{mutating.current=false;setBusy(false)}}
+ async function start(){if(mutating.current)return;mutating.current=true;setBusy(true);setError('');try{await save(newSession());navigator.storage?.persist?.().catch(()=>{});}catch(e){setError(e.message)}finally{mutating.current=false;setBusy(false)}}
  async function importPhotos(event) {
   const files = Array.from(event.target.files)
   event.target.value = ''
@@ -252,7 +288,7 @@ export default function CaptureDesk(){
  }
  async function capture() {
   const s = current.current
-  if (mutating.current || !camera || !stream.current || !s || s.finished || s.finishPending) return
+  if (exporting.current || finishing.current || switching.current || mutating.current || !camera || !stream.current || !s || s.finished || s.finishPending) return
   const t = nextTarget(s)
   if (!t.cardId && s.cards.length >= 200) return
   mutating.current = true
@@ -332,90 +368,102 @@ export default function CaptureDesk(){
   window.addEventListener('keydown',onRemoteKey,true)
   return () => window.removeEventListener('keydown',onRemoteKey,true)
  })
- async function upload(){if(uploading.current||!current.current||current.current.finished)return;uploading.current=true
-  try{const s=current.current;await api('create',{id:s.id,name:s.name,hints:s.hints})
-   while(true){const s=current.current;if(!s||s.finished)break;let a;for(const c of s.cards){a=[c.front,c.back].find(x=>x&&!x.received);if(a)break}if(!a)break
-    setProgress('Uploading photo… Keep this screen open.');const local=await localGet('asset:'+a.id);if(!local?.blob)throw Error('A pending photo is missing from this iPad. Retake that side.');const data=new Uint8Array(await local.blob.arrayBuffer()),state=await api('start',{...a,sessionId:s.id});if(!state.verified) {
-     const count = Math.ceil(data.length / CHUNK_BYTES)
-     const pending = Array.from({length:count}, (_,i)=>i).filter(i=>!state.parts.includes(i))
-     for (let offset=0; offset<pending.length; offset+=4) {
-      const parts = pending.slice(offset,offset+4)
-      const results = await Promise.allSettled(parts.map(part=>api('chunk',{
-       id:a.id, part, data:base64(data.subarray(part*CHUNK_BYTES,(part+1)*CHUNK_BYTES))
-      })))
-      const failed = results.find(result=>result.status==='rejected')
-      if (failed) throw failed.reason
-      const received = state.parts.length + offset + parts.length
-      setProgress(`Uploading photo · ${Math.round(received/count*100)}%`)
-     }
+ async function upload(force=false){
+  const initial=current.current
+  if(exporting.current||finishing.current||switching.current||uploading.current||!initial||initial.finished||!initial.cards.length)return
+  if(!force&&retryAt.current>Date.now())return
+  if(!nextPhoto(initial.cards)&&!initial.submitRequested)return
+  uploading.current=true
+  const io={api,get:localGet,progress:setProgress}
+  try{
+   setSyncError('')
+   await api('create',{id:initial.id,name:initial.name,hints:initial.hints})
+   while(!switching.current){
+    const s=current.current
+    if(!s||s.id!==initial.id||s.finished)return
+    const a=nextPhoto(s.cards)
+    if(!a){
+     if(finishing.current||exporting.current)return
+     if(!s.submitRequested){setProgress('All captured photos received.');return}
+     finishing.current=true
+     setBusy(true)
+     try {
+      const receipt=await confirmBatch(s,io)
+      await save({...s,receipt,finished:true,finishPending:false,submitRequested:false})
+      setProgress(s.imagesOnly?'Photos received. Recording retained on this device.':'All photos and any recorded hints received.')
+      // Do not clear local media on a lost response, an incomplete receipt,
+      // or a photos-only retry. A later cleanup error cannot unfinish a batch.
+      for(const c of s.cards)for(const side of SIDES)await localDelete('asset:'+c[side].id).catch(()=>{})
+      if(!s.imagesOnly && receipt.voiceVerified){
+       for(const clip of await localGet('voice:'+s.id).catch(()=>[])||[])for(let i=0;i<clip.parts;i++)await localDelete(clip.id+':'+i).catch(()=>{})
+       await localDelete('voice:'+s.id).catch(()=>{})
+      }
+     }finally{finishing.current=false;setBusy(false)}
+     return
     }
-    const receipt=await api('verify',{id:a.id});if(!receipt.received||receipt.sha256!==a.sha256||receipt.bytes!==a.bytes)throw Error('Receipt did not match this photo. Local original retained.')
-    // Re-read inside the mutation lock: a capture/retake may have arrived during upload.
-    while(mutating.current)await new Promise(r=>setTimeout(r,25));mutating.current=true
-    try{const latest=current.current;await save({...latest,cards:latest.cards.map(c=>({...c,...Object.fromEntries(['front','back'].filter(side=>c[side]?.id===a.id).map(side=>[side,{...c[side],received:true}]))}))})}finally{mutating.current=false}
-   }setProgress('All captured images received.')
-  }catch(e){setProgress('Upload paused · local photos retained');setError(e.message)}finally{uploading.current=false}
- }
- async function finish(imagesOnly=false){if(mutating.current)return;if(uploading.current){setError('Image uploads are still finishing. Try Finish session again once they are received.');return}mutating.current=true;setBusy(true);setError('');try{const s=current.current;if(!s.cards.length||s.cards.some(c=>!c.front?.received||!c.back?.received))throw Error('Capture both sides and wait for every image to be received.');await save({...s,finishPending:true})
-   setProgress('Closing the microphone recording…')
-   if(imagesOnly) await voice.stop().catch(()=>{})
-   else await voice.stop()
-   stop()
-   const recorded=imagesOnly?[]:(await localGet('voice:'+s.id)||[])
-   if(recorded.some(c=>c.failed))throw Error('Recording storage failed on this iPad. Saved photos and audio were retained.')
-   const clips=recorded.filter(c=>c.parts)
-   const uploads=[]
-   for(const [index,clip] of clips.entries()){
-    if(!/^audio\/(mp4|webm|ogg)/.test(clip.mime||'')){
-     const first=await localGet(clip.id+':0');clip.mime=first?.type||''
-    }
-    if(clip.uploadVersion===2){
-     setProgress(`Preparing recording ${index+1} of ${clips.length}…`)
-     const blobs=[]
-     for(let part=0;part<clip.parts;part++){
-      const blob=await localGet(clip.id+':'+part)
-      if(!blob)throw Error('Missing local audio chunk.')
-      blobs.push(blob)
-     }
-     const recording=new Blob(blobs,{type:clip.mime})
-     const count=Math.ceil(recording.size/CHUNK_BYTES)
-     for(let start=0;start<count;start+=4){
-      const parts=Array.from({length:Math.min(4,count-start)},(_,index)=>start+index)
-      const results=await Promise.allSettled(parts.map(async part=>{
-       const bytes=new Uint8Array(await recording.slice(part*CHUNK_BYTES,(part+1)*CHUNK_BYTES).arrayBuffer())
-       return api('voice',{id:s.id,clip:clip.id,part,offset:0,data:base64(bytes)})
-      }))
-      const failed=results.find(result=>result.status==='rejected')
-      if(failed)throw failed.reason
-      setProgress(`Uploading recording ${index+1} of ${clips.length} · ${start+parts.length}/${count} parts`)
-     }
-     uploads.push({id:clip.id,start:clip.start,mime:clip.mime,parts:count})
-     continue
-    }
-    uploads.push(clip)
-    for(let part=0;part<clip.parts;part++){
-     setProgress(`Uploading recording ${index+1} of ${clips.length} · ${part+1}/${clip.parts} parts`)
-     const blob=await localGet(clip.id+':'+part)
-     if(!blob)throw Error('Missing local audio chunk.')
-     const bytes=new Uint8Array(await blob.arrayBuffer())
-     for(let offset=0;offset<bytes.length;offset+=CHUNK_BYTES){
-      await api('voice',{id:s.id,clip:clip.id,part,offset,data:base64(bytes.subarray(offset,offset+CHUNK_BYTES))})
-     }
-    }
+    setProgress('Uploading photos…')
+    const receipt=await sendPhoto(s.id,a,io)
+    while(mutating.current)await new Promise(r=>setTimeout(r,25))
+    mutating.current=true
+    try{await save(applyReceipt(current.current,receipt))}
+    finally{mutating.current=false}
+    failures.current=0;retryAt.current=0
    }
-   setProgress('Confirming the batch receipt…')
-   const r=await api('finish',{id:s.id,clips:uploads,cards:s.cards.map(c=>({id:c.id,front:c.front.id,back:c.back.id,frontAt:c.front.capturedAt,backAt:c.back.capturedAt}))});await save({...s,finished:true,receipt:r});stop();setProgress(imagesOnly?'Photos received. The recording is still saved on this iPad.':'All images received · ready for intake.');for(const clip of clips)for(let part=0;part<clip.parts;part++)await localDelete(clip.id+':'+part);if(!imagesOnly)await localDelete('voice:'+s.id);for(const c of s.cards)for(const side of ['front','back'])await localDelete('asset:'+c[side].id)}catch(e){setProgress('Batch completion paused. Saved photos are retained.');setError('Try Finish session again, or finish with photos only to keep the batch moving. '+e.message)}finally{mutating.current=false;setBusy(false)}}
+  }catch(e){
+   retryAt.current=Date.now()+Math.min(60000,5000*2**Math.min(4,failures.current++))
+   setProgress('Upload paused · saved on this device')
+   setSyncError(e.message)
+  }finally{uploading.current=false}
+ }
+ async function saveBackup(){
+  if(exporting.current||finishing.current||switching.current||mutating.current||voice.pending)return
+  exporting.current=true;setBusy(true);setExportStatus('Preparing backup…')
+  try{
+   await voice.stop()
+   const s=current.current
+   const blob=await backup(s,localGet,setExportStatus)
+   const link=document.createElement('a')
+   link.href=URL.createObjectURL(blob)
+   link.download='eetee-'+s.id+'.zip'
+   document.body.appendChild(link)
+   link.click();link.remove()
+   setTimeout(()=>URL.revokeObjectURL(link.href),120000)
+   setExportStatus('Backup prepared. Check Downloads in Files for the ZIP.')
+  }catch(e){setExportStatus('Backup could not finish. '+e.message)}
+  finally{exporting.current=false;setBusy(false)}
+ }
+ async function finish(imagesOnly=false){
+  if(exporting.current||finishing.current||switching.current||voice.pending||current.current?.finished)return
+  if(!paired(current.current.cards))return
+  finishing.current=true
+  setBusy(true);setError('');setSyncError('')
+  try{
+   while(mutating.current)await new Promise(r=>setTimeout(r,25))
+   mutating.current=true
+   try{
+    if(!paired(current.current.cards))throw Error('Save both sides of each card first.')
+    setProgress('Saving the last voice hint…')
+    if(imagesOnly)await voice.stop().catch(()=>{})
+    else await voice.stop()
+    stop()
+    await save({...current.current,finishPending:true,submitRequested:true,imagesOnly})
+    setProgress('Saved on this device · waiting for cloud receipt')
+   }finally{mutating.current=false}
+  }catch(e){setProgress('Saved on this device');setError(e.message);return}
+  finally{finishing.current=false;setBusy(false)}
+  upload(true)
+ }
  const cards = session?.cards || []
  const photos = cards.flatMap(c => [c.front,c.back]).filter(Boolean)
  const received = photos.filter(a => a.received).length
  const pairedCount = cards.filter(c => c.front && c.back).length
- const complete = pairedCount > 0 && pairedCount === cards.length && received === photos.length
+ const complete = paired(cards)
  const next = nextTarget(session)
  const activeIndex = next.cardId ? cards.findIndex(c => c.id === next.cardId) : cards.length
  const activeCard = cards[activeIndex]
  const recentIndex = cards.findLastIndex(c => c.front && c.back && c.id !== activeCard?.id)
  const atLimit = !next.cardId && cards.length >= 200
- const captureInstruction = session?.finishPending ? 'Confirming batch receipt' : atLimit ? 'Batch limit reached' :
+ const captureInstruction = session?.finishPending ? 'Saved on this device' : atLimit ? 'Batch limit reached' :
   target ? `Retake the ${next.side}` : next.side === 'back' ? 'Front saved. Flip to the back.' : 'Capture the front'
  const readyToRetake = !busy && !session?.finishPending
  const remoteKeyLabel = remoteKey === ' ' ? 'Space' : remoteKey
@@ -427,7 +475,7 @@ export default function CaptureDesk(){
   capture()
  }
 
- const batchSummary = <div className={styles.summary}><div><small>SESSION</small><h2>{session?.name}</h2></div><strong>{pairedCount} complete {pairedCount === 1 ? 'card' : 'cards'} <span> / </span> {received} of {photos.length} images received</strong><span className={styles.badge}>{session?.finished?'Ready for intake':session?.finishPending?'Confirming receipt':'Capturing'}</span></div>
+ const batchSummary = <div className={styles.summary}><div><small>SESSION</small><h2>{session?.name}</h2></div><strong>{pairedCount} complete {pairedCount === 1 ? 'card' : 'cards'} <span> / </span> {received} of {photos.length} images received</strong><span className={styles.badge}>{session?.finished?'Ready for intake':session?.finishPending?'Waiting for upload':'Capturing'}</span></div>
 
  return <section className={styles.desk}><header className={styles.heading}><div><h1>Capture</h1><p>Start a batch with your scanner, camera, or existing photos.</p></div><div className={styles.headingLinks} id="recent-batches"><a href="/admin/processing">View batch processing</a></div></header>
  {!loaded?<p>Opening saved captures…</p>:!session?<div className={styles.start}><h2>Start a capture session</h2><label>Session title <small>optional</small>
@@ -467,9 +515,10 @@ export default function CaptureDesk(){
  <input ref={picker} type="file" accept="image/*" multiple hidden onChange={importPhotos}/>
  <button disabled={busy} onClick={()=>picker.current.click()}>Select existing photos</button><a href="/admin/scan">fi-7160 scanner <small>via eetee Scan on Mac</small></a></div>
  <p>Choose both sides of each card. Numbered Camera photos are paired by filename. For other photos, select in front/back order.</p>
+ {drafts.length>0 && <><h3>Saved on this device</h3>{drafts.map(d=><button key={d.id} disabled={busy} onClick={()=>switchBatch(d.id)}>Resume {d.name} · {d.cards.length} cards</button>)}</>}
  {busy && <p role="status">{progress}</p>}</div>:<>
  {session.finished && batchSummary}
- {session.finished?<div className={styles.success}><h2>Safely received ✓</h2><p>{cards.length} cards · {photos.length} images. Your session is ready for intake. Identification and valuation have not run yet.</p><a href="/admin/processing">View batch processing</a> <button className={styles.primary} onClick={async()=>{await localDelete('active');current.current=null;setSession(null);setReviewOpen(false);setProgress('');setName('');setHints(EMPTY_HINTS)}}>Capture another session</button></div>:<div className={styles.captureGrid}>
+ {session.finished?<div className={styles.success}><h2>Safely received ✓</h2><p>{cards.length} cards · {photos.length} images. Your session is ready for intake. Identification and valuation have not run yet.</p><a href="/admin/processing">View batch processing</a> <button className={styles.primary} disabled={busy} onClick={()=>switchBatch()}>Capture another session</button></div>:<div className={styles.captureGrid}>
   <div className={styles.cameraPanel}>
    <div className={styles.viewfinder} style={{maxWidth:'72svh',marginInline:'auto'}}>
     <video ref={video} playsInline muted autoPlay/>
@@ -526,16 +575,21 @@ export default function CaptureDesk(){
      <button disabled={busy} onClick={() => {configuringRemote.current=true;setLearning(true)}}>{remoteKey ? 'Change remote button' : 'Set up Bluetooth remote'}</button>
      <small role="status">{remoteKey ? `Remote ready · ${remoteKeyLabel}` : 'Space or Enter also takes a photo.'}</small>
     </>}
-    <button disabled={voice.pending || busy} aria-pressed={voice.recording} onClick={voice.recording ? voice.stop : voice.start}>{voice.recording ? 'Recording · stop mic' : 'Record voice hints'}</button>
+    <button disabled={voice.pending || busy} aria-pressed={voice.recording} onClick={voice.recording ? ()=>voice.stop().catch(e=>setError(e.message)) : voice.start}>{voice.recording ? 'Recording · stop mic' : 'Record voice hints'}</button>
     <button disabled={voice.pending || busy} onClick={async () => {try {await voice.stop()}catch(e){setError(e.message)}finally{stop()}}}>Pause camera</button>
    </div>}
   </div>
   <aside className={styles.instructions}>
    <h2>Finish batch</h2>
-   <p className={styles.notice}>Keep this screen open until uploads finish. Pending photos are stored on this iPad.</p>
-   <button onClick={() => {setError('');upload()}}>Retry pending uploads</button>
-   <button className={styles.primary} disabled={!complete || busy || voice.pending} onClick={() => finish()}>Finish session</button>
-   {session.finishPending&&<button disabled={!complete||busy||voice.pending} onClick={()=>finish(true)}>Finish with photos only</button>}
+   <p className={styles.notice}>{session.submitRequested?'Keep Capture open to retry automatically. This batch stays on this device until the server confirms receipt.':complete?'Finish stops the mic and sends the remaining photos and voice hints.':'Save a front and back for each card. Pending photos stay on this device.'}</p>
+   <button className={styles.primary} disabled={!complete || busy || voice.pending} onClick={() => finish(session.imagesOnly||false)}>{session.submitRequested?'Retry finish':'Finish session'}</button>
+   {syncError && <p role="alert" className={styles.error}>{syncError}</p>}
+   {!session.submitRequested&&received<photos.length&&<button disabled={busy} onClick={() => upload(true)}>Retry pending uploads</button>}
+   {complete&&(error||syncError)&&!session.imagesOnly&&<button disabled={busy||voice.pending} onClick={()=>finish(true)}>Finish with photos only</button>}
+   {session.cards.length>0&&<button disabled={busy||voice.pending||voice.recording} onClick={saveBackup}>Download backup</button>}
+   {exportStatus&&<p role="status">{exportStatus}</p>}
+   <button disabled={busy||voice.pending} onClick={()=>switchBatch()}>{session.cards.length?'Pause batch and start another':'Back to sessions'}</button>
+   {session.cards.length>0&&<small>Paused batches resume from this device when you select them.</small>}
   </aside>
  </div>}
  {!session.finished && <div style={{marginTop:16}}>{batchSummary}
