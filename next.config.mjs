@@ -2,6 +2,16 @@ import { SITE_CLOSED } from './lib/maintenanceMode.js'
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  experimental: {
+    outputFileTracingIncludes: {
+      '/api/internal/capture-processing': [
+        './scripts/read-capture-speech.mjs',
+        './.capture-speech/tiny.bin',
+        './node_modules/@ffmpeg-installer/linux-x64/ffmpeg',
+        './node_modules/@fugood/node-whisper-wasm/**/*'
+      ]
+    }
+  },
   images: {
     domains: ['res.cloudinary.com'],
   },
