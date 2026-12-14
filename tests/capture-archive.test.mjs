@@ -121,3 +121,13 @@ test('voice evidence survives restarts and only unambiguous, confident speech re
  assert.equal(await speechCandidate(files,batch.id,cards[0].id),'Player A')
  assert.equal(await speechCandidate(files,batch.id,cards[1].id),'Player B')
 })
+
+test('opening remarks stay separate from per-card speech',async t=>{
+ const {files}=fixture(t)
+ const clip={id:randomUUID(),start:500}
+ const batch={id:randomUUID(),cards:[{id:randomUUID(),frontAt:47000,backAt:58000}],clips:[clip]}
+ await prepareSpeech(files,batch,async()=>({more:false,seconds:12.65,segments:[
+  {t0:0,t1:7000,text:'Mixed releases',noSpeechProb:0.1,avgLogprob:-0.5}
+ ]}))
+ assert.equal(await speechCandidate(files,batch.id,batch.cards[0].id),'Batch introduction (general context only) Mixed releases')
+})
