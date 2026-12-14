@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {execFileSync} from 'node:child_process'
 import {captureStore} from '../lib/captureStore.mjs'
-import {backup} from '../app/admin/capture/backup.mjs'
+import {backup,readBackup} from '../app/admin/capture/backup.mjs'
 import {paired,applyReceipt,confirmBatch,nextPhoto,sendPhoto} from '../app/admin/capture/transfer.mjs'
 import {CHUNK_BYTES} from '../lib/captureProtocol.mjs'
 
@@ -34,6 +34,15 @@ test('8 pairs, zero receipts, iPad MP4, interrupted audio, lost finish response 
   writeFileSync(join(dir,'backup.zip'),Buffer.from(await zip.arrayBuffer()))
   execFileSync('unzip',['-t',join(dir,'backup.zip')])
   assert.deepEqual(execFileSync('unzip',['-p',join(dir,'backup.zip'),clip+'.webm']),audio)
+  const restored=await readBackup(zip,()=>{})
+  assert.equal(restored.session.id,id)
+  assert.equal(restored.session.cards.length,8)
+  assert.deepEqual(Buffer.from(await restored.records.get(clip+':0').arrayBuffer()),audio)
+  assert.deepEqual(restored.session.cards[0].front.id,s.cards[0].front.id)
+  assert.equal(restored.records.get('voice:'+id)[0].parts,1)
+  const corrupted=new Uint8Array(await zip.arrayBuffer())
+  corrupted[500]^=1
+  await assert.rejects(()=>readBackup(new Blob([corrupted]),()=>{}),/Damaged/)
   await assert.rejects(()=>confirmBatch(s,io),/Waiting/)
   await store.create(s)
   while(nextPhoto(s.cards))s=applyReceipt(s,await sendPhoto(id,nextPhoto(s.cards),io))
