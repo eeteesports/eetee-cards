@@ -22,7 +22,8 @@ export async function GET(request) {
   try {
     const db = getTurso()
     const captures = captureStore(db)
-    const queued = (await captures.enqueueReceived()).rowsAffected
+    const {rowsAffected: queued, maintenance} = await captures.enqueueReceived()
+    if (maintenance) return Response.json({ maintenance: true }, { headers })
     await expireCapturePreparationLeases(db)
     const results = {}
     const deadline = Date.now() + 40_000
