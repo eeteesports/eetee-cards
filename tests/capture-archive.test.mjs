@@ -131,3 +131,21 @@ test('opening remarks stay separate from per-card speech',async t=>{
  ]}))
  assert.equal(await speechCandidate(files,batch.id,batch.cards[0].id),'Batch introduction (general context only) Mixed releases')
 })
+
+test('overlapping ticks leave an active speech window alone and retry only damaged work',async t=>{
+ const {files}=fixture(t)
+ const batch={id:randomUUID(),clips:[{id:randomUUID(),start:1}],cards:[{frontAt:20,backAt:30}]}
+ let release
+ const hold=new Promise(r=>{release=r})
+ let entered
+ const start=new Promise(r=>{entered=r})
+ let count=0
+ const decode=async()=>{count++;entered();await hold;throw Error('interrupt')}
+ const a=prepareSpeech(files,batch,decode)
+ await start
+ assert.equal(await prepareSpeech(files,batch,decode),false)
+ release()
+ assert.equal(await a,false)
+ assert.equal(count,1)
+ assert.equal(await prepareSpeech(files,batch,async()=>({seconds:20,segments:[],more:false})),true)
+})
