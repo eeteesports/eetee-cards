@@ -46,7 +46,7 @@ function Transcript({sid}){
  const {data,error,refresh,loading}=useOwnerQueue('/api/admin/workflow?'+new URLSearchParams({speech:sid}))
  return <section style={{padding:'12px 0',lineHeight:1.6}}>
   {loading?<p>Loading transcript…</p>:<p className={styles.note}>{error||data?.status}</p>}
-  {data?.segments?.map((s,i)=><p key={i}><strong>{s.pair?'Card '+s.pair:s.uncertain?'Uncertain':'Unassigned'}</strong> · {s.from}–{s.to}s · {s.text}</p>)}
+  {data?.segments?.map((s,i)=><p key={i}><strong>{s.pair?'Card '+s.pair:s.uncertain?'Uncertain':s.intro?'Batch introduction':'Unassigned'}</strong> · {s.from}–{s.to}s · {s.text}</p>)}
   {data?.segments?.length===0&&<p>No speech detected.</p>}
   {data?.photos&&<details><summary>Photo timing</summary>{data.photos.map(([front,back],i)=><p key={i}>Card {i+1} · Front {front??'–'}s · Back {back??'–'}s</p>)}</details>}
   {!data?.segments&&!loading&&<button onClick={refresh}>Refresh transcript</button>}
