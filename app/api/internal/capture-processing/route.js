@@ -6,7 +6,7 @@ import { expireCapturePreparationLeases, prepareNextCapture } from '@/lib/captur
 
 import { prepareRecognitionQueue, recognizeNextCapture } from '@/lib/captureRecognition.mjs'
 export const dynamic = 'force-dynamic'
-export const maxDuration = 60
+export const maxDuration = 120
 
 function authorized(request) {
   const secret = process.env.CRON_SECRET
