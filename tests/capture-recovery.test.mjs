@@ -85,3 +85,24 @@ test('recorder that never emits stop releases the mic and marks interrupted audi
  await assert.rejects(stop(8),/microphone/)
  assert.ok(clip.failed&&closed)
 })
+
+test('a legacy iPad ZIP restores concatenated microphone parts, capture times and both sides',async()=>{
+ const session=randomUUID(),clip=randomUUID(),local=new Map()
+ const bytes=randomBytes(820)
+ const side=()=>{
+  const id=randomUUID(),sha256=createHash('sha256').update(bytes).digest('hex')
+  local.set('asset:'+id,{blob:new Blob([bytes])})
+  return {id,sha256,mime:'image/jpeg',bytes:bytes.length,capturedAt:75}
+ }
+ const draft={id:session,name:'Legacy clip',hints:'',cards:[{id:randomUUID(),front:side(),back:side()}]}
+ local.set('voice:'+session,[{id:clip,parts:2,start:50,mime:'audio/mp4'}])
+ local.set(clip+':0',new Blob(['0000ftyp']))
+ local.set(clip+':1',new Blob(['original bytes']))
+ const file=await backup(draft,k=>local.get(k),()=>{})
+ const {session:restored,records}=await readBackup(file,()=>{})
+ assert.equal(restored.cards[0].front.capturedAt,75)
+ assert.equal(restored.cards[0].back.id,draft.cards[0].back.id)
+ assert.equal(await records.get(clip+':0').text(),'0000ftyporiginal bytes')
+ assert.equal(records.get('voice:'+session)[0].start,50)
+ assert.equal(records.get('voice:'+session)[0].uploadVersion,2)
+})
