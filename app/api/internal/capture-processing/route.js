@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto'
+import { prepareSpeech } from '@/lib/captureSpeech.mjs'
 import { getTurso } from '@/lib/db'
 import { captureStore } from '@/lib/captureStore.mjs'
 import { expireCapturePreparationLeases, prepareNextCapture } from '@/lib/capturePreparation.mjs'
@@ -22,7 +23,7 @@ export async function GET(request) {
   try {
     const db = getTurso()
     const captures = captureStore(db)
-    const {rowsAffected: queued, maintenance} = await captures.enqueueReceived()
+    const {rowsAffected: queued, maintenance} = await captures.enqueueReceived(prepareSpeech)
     if (maintenance) return Response.json({ maintenance: true }, { headers })
     await expireCapturePreparationLeases(db)
     const results = {}
