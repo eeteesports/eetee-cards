@@ -57,6 +57,7 @@ function Batch({batch}) {
      {new Date(batch.createdAt).toLocaleDateString()}
     </time>
    </header>
+   {batch.queued && <p role="status">All {batch.imagesReceived} photos verified in private storage. Processing will start automatically when the database is available.</p>}
    {batch.captureOpen ? <p>{batch.imagesReceived} images received <span className={styles.note}>· Capture open</span></p> : (
     <>
      <dl className={styles.metrics}>{counts.map(([label,count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
