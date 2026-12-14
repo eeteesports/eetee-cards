@@ -16,7 +16,7 @@ async function api(action,data) {
  try {
   const r=await fetch('/api/admin/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...data}),signal:controller.signal})
   if(r.status===401)throw Error('Sign in again and reopen Capture on this device.')
-  if(r.status===503)throw Error('Cloud storage is unavailable. Upload will retry while Capture is open.')
+  if(r.status===503)throw Error('The cloud hasn’t confirmed receipt. Keep Capture open to retry, or download a backup.')
   const body=await r.json().catch(()=>{throw Error('Upload interrupted. Reconnect to resume.')})
   if(!r.ok)throw Error(body.error||'Upload failed.')
   return body
@@ -442,7 +442,7 @@ export default function CaptureDesk(){
    document.body.appendChild(link)
    link.click();link.remove()
    setTimeout(()=>URL.revokeObjectURL(link.href),120000)
-   setExportStatus('Backup prepared. Check Downloads in Files for the ZIP.')
+   setExportStatus('Check Chrome → Downloads or Files → Downloads for the ZIP. Keep it until receipt is confirmed.')
   }catch(e){setExportStatus('Backup could not finish. '+e.message)}
   finally{exporting.current=false;setBusy(false)}
  }
@@ -534,7 +534,7 @@ export default function CaptureDesk(){
  {drafts.length>0 && <><h3>Saved on this device</h3>{drafts.map(d=><button key={d.id} disabled={busy} onClick={()=>switchBatch(d.id)}>Resume {d.name} · {d.cards.length} cards</button>)}</>}
  {busy && <p role="status">{progress}</p>}</div>:<>
  {session.finished && batchSummary}
- {session.finished?<div className={styles.success}><h2>Safely received ✓</h2><p>{cards.length} cards · {photos.length} images. Your session is ready for intake. Identification and valuation have not run yet.</p><a href="/admin/processing">View batch processing</a> <button className={styles.primary} disabled={busy} onClick={()=>switchBatch()}>Capture another session</button></div>:<div className={styles.captureGrid}>
+ {session.finished?<div className={styles.success}><h2>Safely received ✓</h2><p>{cards.length} cards · {photos.length} images. {session.receipt?.queued?'Verified in private storage'+(session.receipt.voiceVerified?' with voice hints':'')+'. Processing will start automatically. You can close Capture.':'Your session is ready for intake.'}</p><a href="/admin/processing">View batch processing</a> <button className={styles.primary} disabled={busy} onClick={()=>switchBatch()}>Capture another session</button></div>:<div className={styles.captureGrid}>
   <div className={styles.cameraPanel}>
    <div className={styles.viewfinder} style={{maxWidth:'72svh',marginInline:'auto'}}>
     <video ref={video} playsInline muted autoPlay/>
