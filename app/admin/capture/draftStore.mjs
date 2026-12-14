@@ -1,6 +1,6 @@
 // Keep old iPad drafts compatible. Compare revisions inside one transaction so
 // a stale tab cannot replace a batch or clear another tab's receipt.
-export function updateDraft(previous, next, resumeId) {
+export function updateDraft(previous, next, resumeId, submission=null) {
  return new Promise((resolve,reject)=>{
   const open=indexedDB.open('eetee-camera-inbox',1)
   open.onerror=()=>reject(open.error)
@@ -23,7 +23,7 @@ export function updateDraft(previous, next, resumeId) {
      const session=resumeId?paused.find(d=>d.id===resumeId):null
      if(resumeId&&!session)return tx.abort()
      const drafts=paused.filter(d=>d.id!==resumeId&&d.id!==active?.id)
-     if(active&&!active.finished&&active.cards.length)drafts.push(active)
+     if(active&&!active.finished&&active.cards.length)drafts.push(submission?{...active,...submission,rev:(active.rev||0)+1}:active)
      if(session)store.put(session,'active')
      else store.delete('active')
      store.put(drafts,'paused')

@@ -111,3 +111,12 @@
 .vn11CalibrationPrompt button{pointer-events:auto;background:white;color:#172d38;margin-right:8px;padding:12px 16px;border-radius:8px}
 .vn11Marker{width:26px;height:26px;pointer-events:none;background:#176b50}
 @media(orientation:landscape){.vn11PortraitOnly,.vn11Target,.vn11Calibration{display:none!important}}
+
+.uploadQueue,.receipts{border-radius:12px;border:1px solid #bdcec6;padding:14px 18px;background:#f3f7f4;margin:0 0 16px}
+.uploadQueue p,.uploadQueue small{color:#486359;font-size:14px}
+.uploadQueue>div{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:9px;padding-top:9px;border-top:1px solid #d3dfd5}
+.uploadQueue progress{width:110px;accent-color:#176b50}
+.uploadQueue button{margin-left:auto}
+.receipts{color:#176b50;background:#e8f6eb}
+.receipts summary{font-weight:700;cursor:pointer}
+.receipts a{text-decoration:underline}
