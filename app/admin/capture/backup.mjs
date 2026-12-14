@@ -111,7 +111,10 @@ export async function readBackup(file,progress){
  for(const c of clips){
   const id=validId(c.id)
   if(!c.parts)continue
-  if(c.uploadVersion!==2)throw Error('Keep this older recording in the original browser. It uses a different upload format.')
+  // The first iPad recorder did not record an uploadVersion. Both backup
+  // versions concatenate the original media bytes in playback order. Restore
+  // the verified file intact, then let the current uploader split it again.
+  if(c.uploadVersion!=null&&![1,2].includes(c.uploadVersion))throw Error('Unknown audio backup version.')
   const mime=String(c.mime||'').slice(0,100)
   const blob=await read(id+(/mp4/i.test(mime)?'.m4a':/ogg/i.test(mime)?'.ogg':'.webm'),mime,128*1024*1024)
   records.set(id+':0',blob)
