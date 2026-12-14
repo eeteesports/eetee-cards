@@ -42,7 +42,19 @@ function DeviceBatches({cloud}) {
  </section>
 }
 
+function Transcript({sid}){
+ const {data,error,refresh,loading}=useOwnerQueue('/api/admin/workflow?'+new URLSearchParams({speech:sid}))
+ return <section style={{padding:'12px 0',lineHeight:1.6}}>
+  {loading?<p>Loading transcript…</p>:<p className={styles.note}>{error||data?.status}</p>}
+  {data?.segments?.map((s,i)=><p key={i}><strong>{s.pair?'Card '+s.pair:s.uncertain?'Uncertain':'Unassigned'}</strong> · {s.from}–{s.to}s · {s.text}</p>)}
+  {data?.segments?.length===0&&<p>No speech detected.</p>}
+  {data?.photos&&<details><summary>Photo timing</summary>{data.photos.map(([front,back],i)=><p key={i}>Card {i+1} · Front {front??'–'}s · Back {back??'–'}s</p>)}</details>}
+  {!data?.segments&&!loading&&<button onClick={refresh}>Refresh transcript</button>}
+ </section>
+}
+
 function Batch({batch}) {
+ const [voiceOpen,setVoiceOpen]=useState(false)
  const query = new URLSearchParams({batch:batch.id})
  const counts = [
   ['Received', batch.cards], ['Handed off', batch.handedOff],
@@ -60,6 +72,8 @@ function Batch({batch}) {
    {batch.queued && <p role="status">All {batch.imagesReceived} photos verified in private storage. Processing will start automatically when the database is available.</p>}
    {batch.captureOpen ? <p>{batch.imagesReceived} images received <span className={styles.note}>· Capture open</span></p> : (
     <>
+     {batch.hasVoice&&<div className={styles.actions}><button aria-expanded={voiceOpen} onClick={()=>setVoiceOpen(!voiceOpen)}>{voiceOpen?'Hide voice hints':'View voice hints'}</button></div>}
+     {voiceOpen&&<Transcript sid={batch.id}/>}
      <dl className={styles.metrics}>{counts.map(([label,count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
      <div className={styles.actions}>
       {batch.ready > 0 && <Link href={'/admin/ready?' + query}>{batch.ready} ready for review{batch.withoutPrice > 0 ? ' · ' + batch.withoutPrice + ' need a price' : ''}</Link>}
