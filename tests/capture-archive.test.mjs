@@ -1,0 +1,101 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createClient} from '@libsql/client'
+import {randomBytes,randomUUID} from 'node:crypto'
+import sharp from 'sharp'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {captureStore} from '../lib/captureStore.mjs'
+import {archiveLegacy,hash,original} from '../lib/captureArchive.mjs'
+import {CHUNK_BYTES} from '../lib/captureProtocol.mjs'
+
+function fixture(t){
+ const dir=mkdtempSync(join(tmpdir(),'capture-archive-'))
+ const db=createClient({url:'file:'+join(dir,'db')})
+ t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true})})
+ const blobs=new Map()
+ const files={
+  async keys(prefix){return new Set([...blobs.keys()].filter(p=>p.startsWith(prefix)))},
+  async read(path){return blobs.get(path)||null},
+  async save(path,b){if(blobs.has(path))assert.deepEqual(blobs.get(path),b);blobs.set(path,b)},
+  async clearTemporary(paths){for(const path of paths){assert.match(path,/^temporary\//);blobs.delete(path)}}
+ }
+ return {db,files,blobs}
+}
+
+test('private migration checks source, survives a write outage and checks the destination again before pruning',async t=>{
+ const {db,files,blobs}=fixture(t),store=captureStore(db,files,false)
+ const sid=randomUUID(),id=randomUUID()
+ await store.create({id:sid,name:'test',hints:''})
+ const b=await sharp(randomBytes(600*800*3),{raw:{width:600,height:800,channels:3}}).png().toBuffer()
+ const a={id,sessionId:sid,sha256:hash(b),bytes:b.length,mime:'image/png'}
+ await store.start(a)
+ const part=p=>({id,part:p,data:b.subarray(p*CHUNK_BYTES,(p+1)*CHUNK_BYTES).toString('base64')})
+ for(let i=0;i<Math.ceil(b.length/CHUNK_BYTES);i++)await store.chunk(part(i))
+ assert.equal((await archiveLegacy(db,files)).remaining,0)
+ await store.verify({id})
+ await db.execute("INSERT INTO capture_prepared_photos VALUES('s','c','front','a','o','p',1,1,X'00')")
+ const locked={execute:s=>db.execute(s),batch:async()=>{throw Error('blocked')}}
+ assert.equal((await archiveLegacy(locked,files)).verified,1)
+ assert.equal((await archiveLegacy(locked,files)).waitingForWrites,true)
+ blobs.set(original(a),Buffer.alloc(b.length))
+ assert.equal((await archiveLegacy(db,files)).errors,1)
+ assert.deepEqual((await store.image(id)).data,b)
+ blobs.set(original(a),b)
+ const stats=await archiveLegacy(db,files)
+ assert.equal(stats.reclaimed,b.length)
+ assert.equal((await db.execute('SELECT count(*) n FROM capture_chunks')).rows[0].n,0)
+ assert.equal((await db.execute('SELECT count(*) n FROM capture_prepared_photos')).rows[0].n,1)
+ assert.deepEqual((await store.image(id)).data,b)
+ assert.equal((await store.start(a)).verified,true)
+ assert.equal((await store.chunk(part(1))).saved,true)
+ assert.equal((await archiveLegacy(db,files)).remaining,0)
+ blobs.set(original(a),Buffer.alloc(b.length))
+ await assert.rejects(store.image(id),/checksum/)
+})
+
+import {sendPhoto,confirmBatch,applyReceipt,nextPhoto} from '../app/admin/capture/transfer.mjs'
+test('locked SQL, 8 pairs with audio, retry, queue survives restart, deduplicated import',async t=>{
+ const {db,files,blobs}=fixture(t)
+ const locked={execute:()=>{throw Error('locked')},batch:()=>{throw Error('locked')}}
+ const store=captureStore(locked,files)
+ const local=new Map(),clip=randomUUID(),id=randomUUID()
+ const audio=Buffer.concat([Buffer.from('0000ftyp'),randomBytes(CHUNK_BYTES+44)])
+ local.set('voice:'+id,[{id:clip,parts:1,mime:'',start:55,uploadVersion:2}])
+ local.set(clip+':0',new Blob([audio]))
+ const b=await sharp(randomBytes(540*460*3),{raw:{width:540,height:460,channels:3}}).png().toBuffer()
+ const asset=()=>{
+  const aid=randomUUID()
+  local.set('asset:'+aid,{blob:new Blob([b])})
+  return {id:aid,bytes:b.length,sha256:hash(b),mime:'image/png',capturedAt:77}
+ }
+ let s={id,name:'8 test pairs',hints:'',cards:Array.from({length:8},()=>({id:randomUUID(),front:asset(),back:asset()}))}
+ await store.create(s)
+ const io={api:(action,data)=>store[action](data),get:key=>local.get(key),progress:()=>{}}
+ while(nextPhoto(s.cards))s=applyReceipt(s,await sendPhoto(id,nextPhoto(s.cards),io))
+ assert.equal((await files.keys('temporary/v1/photos/')).size,0)
+ const front=s.cards[0].front
+ assert.deepEqual((await store.image(front.id)).data,b)
+ assert.equal((await store.start({...front,sessionId:id})).verified,true)
+ await assert.rejects(()=>store.start({...front,sessionId:id,bytes:b.length+1}),/already used/)
+ await assert.rejects(()=>store.finish({id,cards:s.cards.map(c=>({id:c.id,front:c.front.id,back:c.back.id})),clips:[{id:clip,start:55,parts:1}]}),/incomplete/)
+ assert.equal((await confirmBatch(s,io)).voiceVerified,true)
+ assert.equal((await confirmBatch(s,io)).images,16)
+ await assert.rejects(()=>store.drain(),/locked/)
+ const restored=captureStore(db,files)
+ assert.equal((await restored.list())[0].received,16)
+ assert.equal(await restored.drain(),8)
+ assert.equal(await restored.drain(),0)
+ assert.equal((await restored.list()).length,1)
+ assert.equal((await db.execute('SELECT COUNT(*) n FROM capture_original_locations')).rows[0].n,16)
+ assert.equal((await db.execute('SELECT COUNT(*) n FROM capture_chunks')).rows[0].n,0)
+ assert.equal((await db.execute('SELECT COUNT(*) n FROM capture_preparation_jobs')).rows[0].n,8)
+ assert.deepEqual(Buffer.concat((await db.execute('select data from capture_voice order by part,offset')).rows.map(r=>Buffer.from(r.data))),audio)
+ assert.equal(JSON.parse((await db.execute('select clips from capture_recordings')).rows[0].clips)[0].mime,'audio/mp4')
+ assert.equal((await confirmBatch(s,io)).images,16)
+ assert.equal(await restored.drain(),8)
+ assert.equal((await db.execute('SELECT COUNT(*) n FROM capture_preparation_jobs')).rows[0].n,8)
+ blobs.delete(original(front))
+ await assert.rejects(restored.image(front.id),/checksum/)
+})
