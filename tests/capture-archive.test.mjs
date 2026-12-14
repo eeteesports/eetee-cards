@@ -99,3 +99,25 @@ test('locked SQL, 8 pairs with audio, retry, queue survives restart, deduplicate
  blobs.delete(original(front))
  await assert.rejects(restored.image(front.id),/checksum/)
 })
+
+import {alignSpeech,prepareSpeech,speechCandidate} from '../lib/captureSpeech.mjs'
+test('voice evidence survives restarts and only unambiguous, confident speech reaches identification',async t=>{
+ const {files}=fixture(t)
+ const clip={id:randomUUID(),start:1000}
+ const cards=[{id:randomUUID(),frontAt:4000,backAt:7000},{id:randomUUID(),frontAt:27000,backAt:31000}]
+ const batch={id:randomUUID(),cards,clips:[clip]}
+ const segment={t0:2000,t1:3900,text:'Player A',noSpeechProb:0,avgLogprob:-0.35}
+ assert.equal(alignSpeech(cards,clip,0,[{...segment,avgLogprob:-2}])[0].card,null)
+ assert.equal(alignSpeech(cards,clip,0,[{...segment,t1:8400}])[0].card,null)
+ const calls=[]
+ const fake=async(f,b,c,offset)=>{
+  calls.push(offset)
+  return {more:!offset,segments:[{...segment,text:offset?'Player B':'Player A'}]}
+ }
+ assert.equal(await prepareSpeech(files,batch,fake),false)
+ assert.equal(await prepareSpeech(files,batch,fake),true)
+ assert.equal(await prepareSpeech(files,batch,fake),true)
+ assert.deepEqual(calls,[0,25])
+ assert.equal(await speechCandidate(files,batch.id,cards[0].id),'Player A')
+ assert.equal(await speechCandidate(files,batch.id,cards[1].id),'Player B')
+})
