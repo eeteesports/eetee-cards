@@ -288,6 +288,53 @@ function AuctionFields({terms,update}) {
  </div>
 }
 
+function ReadyPhoto({item,side,disabled,onSaved}) {
+ const [small,setSmall]=useState(false)
+ const [file,setFile]=useState(null)
+ const [busy,setBusy]=useState(false)
+ const [error,setError]=useState('')
+ const url=item[side]
+ async function attach(){
+  if(!file||busy)return
+  setBusy(true);setError('')
+  try{
+   const response=await fetch(url,{method:'POST',headers:{'Content-Type':'image/jpeg'},body:file})
+   const result=await response.json()
+   if(!response.ok||result.cardId!==item.id||result.side!==side||!result.scan)
+    throw Error(result.error||'Could not verify the scan. Refresh this card.')
+   setFile(null)
+   await onSaved()
+  }catch(e){setError(e.message||'Could not save the scan.')}
+  finally{setBusy(false)}
+ }
+ return <div>
+  <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={side+' of '+item.player} loading="lazy" className="h-20 w-14 object-contain"
+   onLoad={e=>setSmall(Math.max(e.currentTarget.naturalWidth,e.currentTarget.naturalHeight)<500)}/></a>
+  {small&&item.catalogPhoto&&!url.includes('&scan=')&&<details className="mt-1 max-w-[12rem] text-xs">
+   <summary className="cursor-pointer text-amber-900">Small {side}</summary>
+   <p>Attach a larger JPEG of this exact {side} for listing review. Minimum 500 px, up to 3 MB.</p>
+   <input type="file" accept="image/jpeg" className="my-2 block w-full" aria-label={'Larger '+side+' scan for '+item.player}
+    disabled={disabled||busy} onChange={e=>{setError('');setFile(e.target.files[0]||null)}}/>
+   {file&&<button type="button" className="font-semibold underline" disabled={busy||disabled} onClick={attach}>{busy?'Saving…':'Save '+side+' scan'}</button>}
+   {error&&<p role="alert">{error}</p>}
+  </details>}
+ </div>
+}
+
+async function confirmFinish(item) {
+ const url='/api/admin/cards/'+encodeURIComponent(item.id)
+ const card=await listingRequest(url)
+ if(!item.parallel || card.id!==item.id || ['player','year','set','number','parallel'].some(k=>String(card.metadata[k]??'')!==String(item[k]??'')))
+  throw Error('Card details changed. Refresh before confirming.')
+ // Save just the suggested finish as an explicit edit, including when the
+ // display text already matches. Do not change a draft or its listing terms.
+ const response=await fetch(url,{method:'PATCH',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({metadata:card.metadata,revision:card.revision,changedFields:['parallel']})})
+ const saved=await response.json()
+ if(!response.ok||saved.card?.id!==item.id||saved.card?.metadata.parallel!==item.parallel)
+  throw Error(saved.error||'Could not confirm the parallel. Refresh and check the card.')
+}
+
 function BatchReview({cards,busy,setBusy,onSaved,onOpen}) {
  const [edits,setEdits]=useState({})
  const [selected,setSelected]=useState({})
@@ -303,6 +350,16 @@ function BatchReview({cards,busy,setBusy,onSaved,onOpen}) {
  function update(card,patch) {
   setEdits(previous=>({...previous,[card.id]:{...initialTerms(card),...previous[card.id],...patch}}))
   setSelected(previous=>({...previous,[card.id]:true}))
+ }
+
+ async function confirmParallel(item) {
+  setBusy(true);setMessage('')
+  try {
+   await confirmFinish(item)
+   setMessage(item.player+' · '+item.parallel+' confirmed.')
+   await onSaved()
+  } catch(e){setMessage(e.message)}
+  finally{setBusy(false)}
  }
 
  async function review() {
@@ -375,7 +432,7 @@ function BatchReview({cards,busy,setBusy,onSaved,onOpen}) {
      const unavailable=disabled||!editable(item)
      return <tr key={item.id} className="border-t border-slate-200 align-top">
       <td className="p-3"><input type="checkbox" aria-label={'Select '+item.player} checked={!!selected[item.id]} disabled={unavailable} onChange={event=>setSelected({...selected,[item.id]:event.target.checked})}/></td>
-      <td className="p-3"><div className="flex gap-2">{['front','back'].filter(side=>item[side]).map(side=><a key={side} href={item[side]} target="_blank" rel="noreferrer"><img src={item[side]} alt={side+' of '+item.player} loading="lazy" className="h-20 w-14 object-contain"/></a>)}</div></td>
+      <td className="p-3"><div className="flex gap-2">{['front','back'].filter(side=>item[side]).map(side=><ReadyPhoto key={item[side]} item={item} side={side} disabled={unavailable} onSaved={onSaved}/>)}</div></td>
       <th scope="row" className="p-3 font-normal"><strong>{item.player}</strong><br/>{item.year} {item.set} · #{item.number}<br/>{item.parallel || item.finishLabel || 'Finish to review'}{item.serial&&' · '+item.serial}</th>
       <td className="p-3">
        <fieldset disabled={unavailable} className="w-full min-w-[13rem] [&_input:not([type=checkbox])]:block [&_input:not([type=checkbox])]:w-full [&_input:not([type=checkbox])]:rounded [&_input:not([type=checkbox])]:border [&_input:not([type=checkbox])]:px-2 [&_input:not([type=checkbox])]:py-1 [&_select]:block [&_select]:w-full [&_select]:rounded [&_select]:border [&_select]:px-2 [&_select]:py-1">
@@ -392,7 +449,9 @@ function BatchReview({cards,busy,setBusy,onSaved,onOpen}) {
       </td>
       <td className="p-3"><div>{results[item.id]?.message || statusLabels[item.status] || item.status}</div>
        {item.blockers?.map(blocker=><small key={blocker} className="block">{blocker}</small>)}
-       {item.warnings?.map(warning=><small key={warning} className="block">{warning}</small>)}
+       {item.warnings?.map(warning=>item.parallelSuggested&&item.parallel&&warning==='Confirm suggested parallel'
+        ? <button type="button" key={warning} className="block text-xs font-semibold text-emerald-800 underline" disabled={unavailable} onClick={()=>confirmParallel(item)}>Confirm {item.parallel}</button>
+        : <small key={warning} className="block">{warning}</small>)}
        <button type="button" disabled={disabled} onClick={()=>onOpen(item.id)}>Details</button>
       </td>
      </tr>
