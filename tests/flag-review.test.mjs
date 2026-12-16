@@ -19,6 +19,7 @@ test('parallel options require the exact season, product and sport',()=>{
  assert.equal(matchingFinish(fb,'refractor'),'Refractor')
  assert.equal(matchingFinish(fb,'Silver Prizm'),'')
  assert.equal(finishList(catalog,{...chrome,set:'Chrome'}),fb)
+ assert.equal(finishList(catalog,{...chrome,sport:'American Football'}),fb)
  assert.equal(finishList(catalog,{...chrome,set:'Topps Chrome Sapphire'}),null)
  assert.equal(finishList(catalog,{...chrome,year:'1998'}),null)
  assert.equal(finishList(catalog,{...chrome,sport:''}),null)
@@ -143,4 +144,14 @@ test('badges count copies once and exclude open, finished and blocked listing ro
  assert.equal(processingCount({...session,status:'capturing'},receipts,reviews),0)
  assert.equal(flaggedCount([{cardId:'a'},{cardId:'b'}],[{cardId:'a'},{cardId:'c'},{cardId:'c'}]),3)
  assert.equal(readyCount(['published','blocked','uncertain','publishing','draft','verified','needs_review'].map((status,id)=>({status,id})).concat({id:8,externalListing:{}})),3)
+})
+test('special attributes require a real decision and preserve separate signature and memorabilia facts',async t=>{
+ const f=await setup(t,{review:{issue:'Confirm grading, signature or memorabilia details before pricing.',
+   identity:{pair:true,finish:'base',autographed:true,graded:false,relic:null}}})
+ await assert.rejects(f.save(),/memorabilia/)
+ await f.save({memorabilia:'no'})
+ const c=await f.copy()
+ assert.equal(c.autograph,true)
+ assert.equal(c.memorabilia,false)
+ assert.equal((await f.review()).issue,null)
 })
