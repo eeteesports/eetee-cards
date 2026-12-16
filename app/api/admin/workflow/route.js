@@ -4,6 +4,7 @@ import {ownerTranscript} from '@/lib/captureSpeech.mjs'
 import {privateFiles} from '@/lib/captureArchive.mjs'
 import {getTurso} from '@/lib/db'
 import {sameReviewOrigin} from '@/lib/imageReviewInput.mjs'
+import {resolveCorrection} from '@/lib/correctionReview.mjs'
 import {saveFlag} from '@/lib/flagReview.mjs'
 import {captureWorkflow} from '@/lib/captureWorkflow'
 
@@ -30,7 +31,8 @@ export async function PATCH(request) {
   if(Buffer.byteLength(raw)>12000) return Response.json({error:'Review is too large.'},{status:413,headers})
   let body
   try {body=JSON.parse(raw)} catch {return Response.json({error:'Invalid review.'},{status:400,headers})}
-  return Response.json(await saveFlag(getTurso(),body),{headers})
+  const save=body?.action ? resolveCorrection : saveFlag
+  return Response.json(await save(getTurso(),body),{headers})
  } catch(e) {
   const status=[400,409].includes(e.status)?e.status:503
   if(status===503) console.error('Could not save capture flag',e.code||e.name)
