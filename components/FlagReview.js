@@ -1,6 +1,7 @@
 'use client'
 
 import {useRef,useState} from 'react'
+import {isFrozenFractor,frozenStamp,frozenStamps,frozenRun} from '../lib/frozenFractor.mjs'
 import {finishIndex,finishList,matchingFinish,labels,flags,isBase} from '../lib/flagFields.mjs'
 import catalog from '../lib/releaseFinishes.json'
 import styles from './WorkflowQueues.module.css'
@@ -46,6 +47,18 @@ function Parallel({values,change}) {
 function Field({name,values,change}) {
  if(name==='parallel')return <Parallel values={values} change={change}/>
  const props={value:values[name],onChange:e=>change(name,e.target.value)}
+ if(isFrozenFractor(values.parallel)) {
+  if(name==='serial') return <label>Serial number
+   <select {...props} value={frozenStamp(values.serial)} required>
+    <option value="" disabled>Choose stamp</option>
+    {frozenStamps.map(stamp=><option key={stamp}>{stamp}</option>)}
+   </select>
+  </label>
+  if(name==='printRun') return <label>Print run
+   <input readOnly value={frozenRun}/>
+   <small>Five copies. The /0 is part of the stamp.</small>
+  </label>
+ }
  if(flags.includes(name))return <label>{labels[name]}
   <select {...props}><option value="">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select>
  </label>
@@ -100,6 +113,9 @@ function ReviewForm({item,onSaved}) {
  const releaseChanged=['brand','set','year','sport'].some(k=>values[k]!==item.values[k])
  const primary=[...fields]
  if(releaseChanged && !primary.includes('parallel')) primary.push('parallel')
+ if(isFrozenFractor(values.parallel)) {
+  for(const key of ['serial','printRun'])if(!primary.includes(key))primary.push(key)
+ }
  if(values.graded==='yes')primary.push('grader','grade')
  const extras=extraFields.filter(name=>!primary.includes(name))
  function edit(patch) {
@@ -111,6 +127,14 @@ function ReviewForm({item,onSaved}) {
   // If the owner changes the release, require a new finish decision instead
   // of carrying one release's selection into another.
   if(['brand','set','year','sport'].includes(key) && finishList(finishes,next)!==finishList(finishes,values)) next.parallel=''
+  if(isFrozenFractor(next.parallel) && !isFrozenFractor(values.parallel)){
+   next.serial=frozenStamp(values.serial)
+   next.printRun=String(frozenRun)
+  } else if(!isFrozenFractor(next.parallel) && isFrozenFractor(values.parallel)){
+   const wasFrozen=isFrozenFractor(item.values.parallel)||!!frozenStamp(item.values.serial)
+   next.serial=wasFrozen?'':item.values.serial
+   next.printRun=wasFrozen?'':item.values.printRun
+  }
   edit({values:next})
  }
  const field=name=><Field key={name+(name==='parallel'?':'+resetKey:'')} name={name} values={values} change={change}/>
