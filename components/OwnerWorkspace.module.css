@@ -5,3 +5,10 @@
 .publicShell,.publicWork,.publicPage{display:contents}.page{min-width:0}
 
 .groupLabel{font-size:8px!important;font-weight:700;letter-spacing:.6px;color:#698076;text-align:center;margin:10px 0 3px}.rail nav{overflow-y:auto;min-height:0}.rail nav a{padding:9px 2px}.rail nav a>span{font-size:20px}@media(max-width:700px){.groupLabel{display:none}.rail nav{overflow-y:hidden}.rail nav a{padding:8px 3px}}
+
+.rail nav a{position:relative}
+.badge{position:absolute;top:3px;left:calc(50% + 9px);min-width:20px;padding:2px 5px;border-radius:12px;background:#365976;color:white;font:700 11px/15px system-ui;font-variant-numeric:tabular-nums;box-shadow:0 0 0 2px white}
+.badge[data-queue=flagged]{background:#ad431e}
+.badge[data-queue=ready]{background:#09654c}
+.badge[data-empty=true]{background:#e8efec;color:#53665d}
+@media(max-width:700px){.badge{font-size:10px;min-width:17px;line-height:13px;padding:2px 4px;left:auto;right:1px;top:1px}.rail nav a:has(.badge)>span{transform:translateX(-5px)}}
