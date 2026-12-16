@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import {useEffect,useState} from 'react'
-import FlagReview from './FlagReview'
+import FlagReview,{Photos} from './FlagReview'
 import {flaggedCount} from '../lib/workflowCounts.mjs'
 import {localGet} from '../lib/captureLocal.mjs'
 import {useOwnerQueue} from './useOwnerQueue'
@@ -92,6 +92,61 @@ function Batch({batch}) {
  )
 }
 
+function Correction({item,refresh,onResolved}) {
+ const [confirmed,setConfirmed]=useState(false)
+ const [busy,setBusy]=useState(false)
+ const [error,setError]=useState('')
+ const {cardId,key,revision,action}=item
+ const separate=action==='separate-copy'
+ function openEditor(){
+  setConfirmed(false)
+  window.dispatchEvent(new CustomEvent('eetee-open-fix-card',{detail:{cardId,side:item.side||'front',onSaved:refresh}}))
+ }
+ async function save(event){
+  event.preventDefault()
+  if(!confirmed||busy)return
+  setBusy(true);setError('')
+  try{
+   const response=await fetch('/api/admin/workflow',{method:'PATCH',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({action,key,cardId,revision,confirmed})})
+   const result=await response.json().catch(()=>({}))
+   if(!response.ok||result.cardId!==cardId||result.key!==key||result.action!==action)
+    throw Error(result.error||'Could not verify this save. Refresh and check the card.')
+   onResolved(item,separate?'Separate copy confirmed. Existing listing unchanged.':'Crop review complete.')
+  }catch(err){setError(err.message||'Save failed. Please retry.')}
+  finally{setBusy(false)}
+ }
+ const links=<div className={styles.actions}>
+  <button type="button" disabled={busy} onClick={openEditor}>{action==='crop-reviewed'?'Edit photos':'Open exact card'}</button>
+  <Link href={item.href} target={separate?'_blank':undefined} rel={separate?'noreferrer':undefined}>{item.hrefLabel || 'Open request history'}</Link>
+ </div>
+ if(!action)return <article className={styles.panel}>
+  <h2>{item.label}{item.side ? ' · ' + item.side : ''}</h2>
+  {item.request&&<p>{item.request}</p>}
+  {item.detail&&<p>{item.detail}</p>}
+  {links}
+ </article>
+ return <article className={styles.panel+' '+styles.issue}>
+  <Photos item={item} current/>
+  <div className={styles.cardSummary}>
+   <h2>{item.label}</h2>
+   {item.request&&<p>{item.request}</p>}
+   <p className={styles.note}>{separate?'The existing eBay listing and quantity will stay the same.':'Check both sides. Edit the crop if needed, then save the review.'}</p>
+   {links}
+  </div>
+  <form className={styles.reviewForm} onSubmit={save}>
+   <fieldset disabled={busy}>
+    <legend>{item.detail}</legend>
+    <label className={styles.check}><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>
+     {separate?'I have a second physical copy of this card.':'I checked the crop and all four edges are visible.'}
+    </label>
+    <button type="submit" className={styles.save} disabled={!confirmed}>{busy?'Saving…':'Save'}</button>
+   </fieldset>
+   {error&&<p role="alert" className={styles.error}>{error}</p>}
+  </form>
+ </article>
+}
+
 export default function CaptureWorkflowQueue({mode, batch = ''}) {
  const flagged = mode === 'flagged'
  const {data,error,loading,refresh} = useOwnerQueue(flagged ? '/api/admin/workflow?view=' + (batch ? 'batch-flags' : 'flagged') : '/api/admin/workflow', 20000)
@@ -99,14 +154,18 @@ export default function CaptureWorkflowQueue({mode, batch = ''}) {
  const [notice,setNotice]=useState('')
  const remaining=data?.issues.filter(item=>!item.revision||saved[item.copyId]!==item.revision)
  const issues = remaining?.filter(item => !batch || item.batchId === batch)
- const count=remaining && flaggedCount(remaining,data.corrections)
+ const corrections=data?.corrections.filter(item=>!item.revision||saved[item.key]!==item.revision)
+ const count=remaining && flaggedCount(remaining,corrections)
  useEffect(()=>{
   if(!flagged || batch || count==null)return
   window.dispatchEvent(new CustomEvent('eetee-workflow-updated',{detail:{counts:{flagged:count},refresh:false}}))
  },[flagged,batch,count])
  function onSaved(item,player,result) {
-  setSaved(current=>({...current,[item.copyId]:item.revision}))
-  setNotice(player+' saved'+(result.disposition==='Pricing research'?' · Needs pricing':result.disposition==='Bundle'?' · For bundles':result.disposition==='Hold'?' · On hold':''))
+  onResolved(item,player+' saved'+(result.disposition==='Pricing research'?' · Needs pricing':result.disposition==='Bundle'?' · For bundles':result.disposition==='Hold'?' · On hold':''))
+ }
+ function onResolved(item,message) {
+  setSaved(current=>({...current,[item.copyId||item.key]:item.revision}))
+  setNotice(message)
   window.dispatchEvent(new Event('eetee-workflow-updated'))
   refresh()
  }
@@ -134,17 +193,10 @@ export default function CaptureWorkflowQueue({mode, batch = ''}) {
     {notice && <div role="status" className={styles.saved}>{notice}</div>}
     {issues && <p className={styles.total}>{batch?issues.length:count} {(batch?issues.length:count)===1?'card':'cards'} to review{batch?' in this batch':''}</p>}
     <div className={styles.rows}>{issues?.map(item => <FlagReview key={item.copyId} item={item} onSaved={onSaved} refresh={refresh}/>)}</div>
-    {!batch && data?.corrections.length > 0 && <section className={styles.rows} aria-label="Other cards requiring review">
-     {data.corrections.map(item => <article key={item.key} className={styles.panel}>
-      <h2>{item.label}{item.side ? ' · ' + item.side : ''}</h2>
-      {item.detail && <p>{item.detail}</p>}
-      <div className={styles.actions}>
-       <button onClick={()=>window.dispatchEvent(new CustomEvent('eetee-open-fix-card',{detail:{cardId:item.cardId,side:item.side||'front',onSaved:refresh}}))}>Open exact card</button>
-       <Link href={item.href}>{item.hrefLabel || 'Open request history'}</Link>
-      </div>
-     </article>)}
+    {!batch && corrections?.length > 0 && <section className={styles.rows} aria-label="Other cards requiring review">
+     {corrections.map(item => <Correction key={item.key+':'+item.revision} item={item} refresh={refresh} onResolved={onResolved}/>)}
     </section>}
-    {issues?.length === 0 && (batch || data?.corrections.length===0) && <p className={styles.panel}>No flags {batch ? 'in this batch' : 'to review'}.</p>}
+    {issues?.length === 0 && (batch || corrections?.length===0) && <p className={styles.panel}>No flags {batch ? 'in this batch' : 'to review'}.</p>}
     <nav aria-label="Correction tools" className={styles.tools}>
      <Link href="/admin/card-tasks">Fix requests</Link>
      <Link href="/admin/image-reviews">Image review</Link>
