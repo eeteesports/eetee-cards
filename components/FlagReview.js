@@ -57,9 +57,10 @@ function Field({name,values,change}) {
 
 function Photos({item}) {
  const dialog=useRef(null)
- const [side,setSide]=useState('front')
+ const [side,setSide]=useState(null)
  const [zoom,setZoom]=useState(false)
  const url=key=>'/api/admin/capture/image?'+new URLSearchParams({id:item[key]})
+ const preview=side=>item.source ? '/api/admin/inventory/image?'+new URLSearchParams({source:item.source,id:item.copyId,side,v:item.revision}) : url(side)
  const sides=['front','back'].filter(key=>item[key])
  const alt=key=>key+' of '+(item.player||'unidentified card')
  function show(key) {
@@ -68,9 +69,12 @@ function Photos({item}) {
  }
  return <div className={styles.issuePhotos}>
   {sides.map(key=><button key={key} type="button" aria-label={'Enlarge '+alt(key)} onClick={()=>show(key)}>
-   <img alt={alt(key)} src={url(key)} loading="lazy"/><span>{key}</span>
+   <img alt={alt(key)} src={preview(key)} loading="lazy" decoding="async" onError={e=>{
+    const image=e.currentTarget
+    if(image.getAttribute('src')!==url(key)) image.src=url(key)
+   }}/><span>{key}</span>
   </button>)}
-  <dialog ref={dialog} className={styles.viewer} aria-label="Card photos" onClose={()=>setZoom(false)}>
+  <dialog ref={dialog} className={styles.viewer} aria-label="Card photos" onClose={()=>setSide(null)}>
    <div className={styles.actions}>
     {sides.map(key=><button type="button" key={key} aria-pressed={key===side} onClick={()=>show(key)}>{key==='front'?'Front':'Back'}</button>)}
     <button type="button" onClick={()=>setZoom(!zoom)}>{zoom?'Fit':'Zoom'}</button>
@@ -84,18 +88,23 @@ function Photos({item}) {
 function ReviewForm({item,onSaved}) {
  // Keep the original revision alongside the local draft through background refreshes.
  const [draft,setDraft]=useState(null)
+ const [resetKey,setResetKey]=useState(0)
+ function reset(){setDraft(null);setError('');setResetKey(k=>k+1)}
  const [busy,setBusy]=useState(false)
+ const [expanded,setExpanded]=useState(false)
  const [error,setError]=useState('')
  const values=draft?.values||item.values
  const checks=draft?.checks||{}
  const stale=!!draft && draft.revision!==item.revision
  const {fields,pair,photo}=item.questions
+ const releaseChanged=['brand','set','year','sport'].some(k=>values[k]!==item.values[k])
  const primary=[...fields]
+ if(releaseChanged && !primary.includes('parallel')) primary.push('parallel')
  if(values.graded==='yes')primary.push('grader','grade')
  const extras=extraFields.filter(name=>!primary.includes(name))
  function edit(patch) {
   setError('')
-  setDraft(current=>({...{values,checks,revision:item.revision},...current,...patch}))
+  setDraft(current=>({values,checks,revision:item.revision,...current,...patch}))
  }
  function change(key,value) {
   const next={...values,[key]:value}
@@ -104,8 +113,7 @@ function ReviewForm({item,onSaved}) {
   if(['brand','set','year','sport'].includes(key) && finishList(finishes,next)!==finishList(finishes,values)) next.parallel=''
   edit({values:next})
  }
- const releaseChanged=['brand','set','year','sport'].some(k=>values[k]!==item.values[k])
- const field=name=><Field key={name} name={name} values={values} change={change}/>
+ const field=name=><Field key={name+(name==='parallel'?':'+resetKey:'')} name={name} values={values} change={change}/>
  async function save(event) {
   event.preventDefault()
   if(busy||stale)return
@@ -114,7 +122,7 @@ function ReviewForm({item,onSaved}) {
    if(releaseChanged && !values.parallel)throw Error('Choose a finish for the corrected release.')
    const response=await fetch('/api/admin/workflow',{method:'PATCH',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({copyId:item.copyId,revision:draft?.revision||item.revision,values,checks})})
-   const result=await response.json()
+   const result=await response.json().catch(()=>{throw Error('Could not verify the save. Refresh to check this card.')})
    if(!response.ok || result.copyId!==item.copyId)throw Error(result.error||'Could not verify this save. Refresh to check.')
    onSaved(item,values.player,result)
   }catch(err){setError(err.message||'Save failed. Please retry.')}
@@ -128,16 +136,16 @@ function ReviewForm({item,onSaved}) {
    {photo&&<>{item.evidence && item.evidence!==item.issue && <p className={styles.note}>{item.evidence}</p>}
     <label className={styles.check}><input type="checkbox" checked={!!checks.photo} onChange={e=>edit({checks:{...checks,photo:e.target.checked}})}/>I checked both photos and they are usable</label></>}
    <div className={styles.inputGrid}>{primary.map(field)}</div>
-   {extras.length>0 && <details className={styles.more}>
+   {extras.length>0 && <details className={styles.more} onToggle={e=>setExpanded(e.currentTarget.open)}>
     <summary>Other card details</summary>
-    <div className={styles.inputGrid}>{extras.map(field)}</div>
+    {expanded && <div className={styles.inputGrid}>{extras.map(field)}</div>}
    </details>}
    <div className={styles.actions}>
     <button className={styles.save} type="submit" disabled={(pair&&!checks.pair)||(photo&&!checks.photo)}>{busy?'Saving…':'Save'}</button>
-    {draft && <button type="button" onClick={()=>{setDraft(null);setError('')}}>Reset</button>}
+    {draft && <button type="button" onClick={reset}>Reset</button>}
    </div>
   </fieldset>
-  {stale && <p className={styles.error} role="alert">This card changed while you were editing. <button type="button" onClick={()=>{setDraft(null);setError('')}}>Load latest details</button></p>}
+  {stale && <p className={styles.error} role="alert">This card changed while you were editing. <button type="button" onClick={reset}>Load latest details</button></p>}
   {error && <p role="alert" className={styles.error}>{error}</p>}
  </form>
 }
