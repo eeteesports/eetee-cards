@@ -1,0 +1,160 @@
+'use client'
+
+import {useRef,useState} from 'react'
+import {finishIndex,finishList,matchingFinish,labels,flags,isBase} from '../lib/flagFields.mjs'
+import catalog from '../lib/releaseFinishes.json'
+import styles from './WorkflowQueues.module.css'
+
+const finishes=finishIndex(catalog)
+const extraFields=['parallel','player','number','teams','year','brand','set','sport','family',
+  'serial','printRun','rookie','autograph','memorabilia','graded','condition','league']
+
+function Parallel({values,change}) {
+ const entry=finishList(finishes,values)
+ const value=values.parallel
+ const selected=matchingFinish(entry,value)
+ const [custom,setCustom]=useState(false)
+ const free=custom||(!selected && !!value)
+ const manual=<input aria-label="Parallel name" maxLength={180} placeholder="Enter the finish or choose Base"
+   value={value} onChange={e=>change('parallel',e.target.value)}/>
+ return <div className={styles.finish}>
+  {entry ? <>
+   <label>Parallel
+    <select value={free?'custom':selected} onChange={e=>{
+     const option=e.target.value
+     setCustom(option==='custom')
+     change('parallel',option==='custom'?'':option)
+    }}>
+     <option value="" disabled>Choose a finish</option>
+     <option value="Base">Base / no parallel</option>
+     {entry.names.map(name=><option key={name}>{name}</option>)}
+     <option value="custom">Other · enter manually</option>
+    </select>
+   </label>
+   {free && manual}
+   <small>{entry.url?<a href={entry.url} target="_blank" rel="noreferrer">{entry.source}</a>:entry.source} · {entry.release}
+   {free && value && !selected?' · Not on this list':''}</small>
+  </> : <>
+   <label>Parallel
+    <input value={value} maxLength={180} placeholder="Type the finish or Base" onChange={e=>change('parallel',e.target.value)}/>
+   </label>
+   <small>Free text · No parallel list for this release. <button type="button" onClick={()=>change('parallel','Base')}>Use Base</button></small>
+  </>}
+ </div>
+}
+
+function Field({name,values,change}) {
+ if(name==='parallel')return <Parallel values={values} change={change}/>
+ const props={value:values[name],onChange:e=>change(name,e.target.value)}
+ if(flags.includes(name))return <label>{labels[name]}
+  <select {...props}><option value="">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select>
+ </label>
+ return <label>{labels[name]}
+  <input {...props} maxLength={180} inputMode={['serial','printRun'].includes(name)?'numeric':'text'}
+    placeholder={({teams:'Team name',family:'If applicable',serial:'e.g. 07', printRun:'e.g. 99',year:'2025-26'})[name]}/>
+ </label>
+}
+
+function Photos({item}) {
+ const dialog=useRef(null)
+ const [side,setSide]=useState('front')
+ const [zoom,setZoom]=useState(false)
+ const url=key=>'/api/admin/capture/image?'+new URLSearchParams({id:item[key]})
+ const sides=['front','back'].filter(key=>item[key])
+ const alt=key=>key+' of '+(item.player||'unidentified card')
+ function show(key) {
+  setZoom(false);setSide(key)
+  if(!dialog.current.open)dialog.current.showModal()
+ }
+ return <div className={styles.issuePhotos}>
+  {sides.map(key=><button key={key} type="button" aria-label={'Enlarge '+alt(key)} onClick={()=>show(key)}>
+   <img alt={alt(key)} src={url(key)} loading="lazy"/><span>{key}</span>
+  </button>)}
+  <dialog ref={dialog} className={styles.viewer} aria-label="Card photos" onClose={()=>setZoom(false)}>
+   <div className={styles.actions}>
+    {sides.map(key=><button type="button" key={key} aria-pressed={key===side} onClick={()=>show(key)}>{key==='front'?'Front':'Back'}</button>)}
+    <button type="button" onClick={()=>setZoom(!zoom)}>{zoom?'Fit':'Zoom'}</button>
+    <button type="button" onClick={()=>dialog.current.close()}>Close</button>
+   </div>
+   <div>{item[side] && <img loading="lazy" data-zoom={zoom} src={url(side)} alt={alt(side)}/>}</div>
+  </dialog>
+ </div>
+}
+
+function ReviewForm({item,onSaved}) {
+ // Keep the original revision alongside the local draft through background refreshes.
+ const [draft,setDraft]=useState(null)
+ const [busy,setBusy]=useState(false)
+ const [error,setError]=useState('')
+ const values=draft?.values||item.values
+ const checks=draft?.checks||{}
+ const stale=!!draft && draft.revision!==item.revision
+ const {fields,pair,photo}=item.questions
+ const primary=[...fields]
+ if(values.graded==='yes')primary.push('grader','grade')
+ const extras=extraFields.filter(name=>!primary.includes(name))
+ function edit(patch) {
+  setError('')
+  setDraft(current=>({...{values,checks,revision:item.revision},...current,...patch}))
+ }
+ function change(key,value) {
+  const next={...values,[key]:value}
+  // If the owner changes the release, require a new finish decision instead
+  // of carrying one release's selection into another.
+  if(['brand','set','year','sport'].includes(key) && finishList(finishes,next)!==finishList(finishes,values)) next.parallel=''
+  edit({values:next})
+ }
+ const releaseChanged=['brand','set','year','sport'].some(k=>values[k]!==item.values[k])
+ const field=name=><Field key={name} name={name} values={values} change={change}/>
+ async function save(event) {
+  event.preventDefault()
+  if(busy||stale)return
+  setBusy(true);setError('')
+  try{
+   if(releaseChanged && !values.parallel)throw Error('Choose a finish for the corrected release.')
+   const response=await fetch('/api/admin/workflow',{method:'PATCH',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({copyId:item.copyId,revision:draft?.revision||item.revision,values,checks})})
+   const result=await response.json()
+   if(!response.ok || result.copyId!==item.copyId)throw Error(result.error||'Could not verify this save. Refresh to check.')
+   onSaved(item,values.player,result)
+  }catch(err){setError(err.message||'Save failed. Please retry.')}
+  finally{setBusy(false)}
+ }
+ return <form onSubmit={save} className={styles.reviewForm}>
+  <fieldset disabled={busy || stale}>
+   <legend>{item.issue}</legend>
+   {pair&&<><p className={styles.note}>Front · {item.sides?.[0]||'Unknown'} &nbsp; Back · {item.sides?.[1]||'Unknown'}</p>
+    <label className={styles.check}><input type="checkbox" checked={!!checks.pair} onChange={e=>edit({checks:{...checks,pair:e.target.checked}})}/>Both photos show this card</label></>}
+   {photo&&<>{item.evidence && item.evidence!==item.issue && <p className={styles.note}>{item.evidence}</p>}
+    <label className={styles.check}><input type="checkbox" checked={!!checks.photo} onChange={e=>edit({checks:{...checks,photo:e.target.checked}})}/>I checked both photos and they are usable</label></>}
+   <div className={styles.inputGrid}>{primary.map(field)}</div>
+   {extras.length>0 && <details className={styles.more}>
+    <summary>Other card details</summary>
+    <div className={styles.inputGrid}>{extras.map(field)}</div>
+   </details>}
+   <div className={styles.actions}>
+    <button className={styles.save} type="submit" disabled={(pair&&!checks.pair)||(photo&&!checks.photo)}>{busy?'Saving…':'Save'}</button>
+    {draft && <button type="button" onClick={()=>{setDraft(null);setError('')}}>Reset</button>}
+   </div>
+  </fieldset>
+  {stale && <p className={styles.error} role="alert">This card changed while you were editing. <button type="button" onClick={()=>{setDraft(null);setError('')}}>Load latest details</button></p>}
+  {error && <p role="alert" className={styles.error}>{error}</p>}
+ </form>
+}
+
+export default function FlagReview({item,onSaved,refresh}) {
+ const values=item.values
+ return <article className={styles.panel+' '+styles.issue} data-flag={item.copyId}>
+  <Photos item={item}/>
+  <div className={styles.cardSummary}>
+   <h2>{item.player || 'Unidentified card'} {item.number?'· #'+item.number:''}</h2>
+   {values&&<p>{[values.year,values.set||values.brand,values.sport].filter(Boolean).join(' ')}</p>}
+   {values && <p className={styles.note}>{[values.teams,values.family,values.parallel&&!isBase(values.parallel)?values.parallel:''].filter(Boolean).join(' · ')}</p>}
+   <p className={styles.note}>{item.batch}</p>
+   {(item.questions?.photo||item.unavailable)&&item.hasInventory!==false && <button type="button" onClick={()=>window.dispatchEvent(new CustomEvent('eetee-open-fix-card',{detail:{cardId:item.cardId,side:'front',onSaved:refresh}}))}>Edit photos</button>}
+  </div>
+  {values?<ReviewForm item={item} onSaved={onSaved}/>:<div>
+    <p>{item.issue}</p><p className={styles.note}>This capture needs a verified physical copy and both photos before it can be cleared.</p>
+  </div>}
+ </article>
+}

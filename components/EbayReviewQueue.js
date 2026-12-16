@@ -6,8 +6,7 @@ import {useRouter} from 'next/navigation'
 import Composer from './ListingComposer'
 import styles from './EbayReviewQueue.module.css'
 
-const needsAttention = card => ['blocked', 'uncertain', 'publishing'].includes(card.status)
-const toList = card => card.status !== 'published' && !needsAttention(card)
+import {toList,needsAttention,readyCount} from '../lib/workflowCounts.mjs'
 const reviewed = card => card.status === 'verified'
 const filters = [
  ['unlisted', 'To review', toList],
@@ -51,6 +50,7 @@ export default function EbayReviewQueue({query}) {
    const terms = q.toLowerCase().split(/\s+/).filter(Boolean)
    const firstMatch = scoped.find(item => toList(item) && matchesSearch(item, terms))
    setCards(data.cards)
+   window.dispatchEvent(new CustomEvent('eetee-workflow-updated',{detail:{counts:{ready:readyCount(data.cards)},refresh:false}}))
    setSelected(current => current === null ? null : (
     scoped.find(item => item.id === current)?.id ||
     scoped.find(item => item.id === card)?.id ||
