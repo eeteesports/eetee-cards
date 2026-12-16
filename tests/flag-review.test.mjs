@@ -6,7 +6,7 @@ import path from 'node:path'
 import {createClient} from '@libsql/client'
 import {flagItem,flagCopies,saveFlag} from '../lib/flagReview.mjs'
 import {finishIndex,finishList,matchingFinish,flagQuestions} from '../lib/flagFields.mjs'
-import {processingCount,flaggedCount,readyCount} from '../lib/workflowCounts.mjs'
+import {processingCount,flaggedCount,readyCount,excludeListedCopies} from '../lib/workflowCounts.mjs'
 import {cardEditMap,initializeCardEdits} from '../lib/cardEdits.mjs'
 import {intakeReceiptSchema} from '../lib/captureIntake.mjs'
 
@@ -154,4 +154,32 @@ test('special attributes require a real decision and preserve separate signature
  assert.equal(c.autograph,true)
  assert.equal(c.memorabilia,false)
  assert.equal((await f.review()).issue,null)
+})
+
+test('Ready and its badge exclude the same exact copies on eBay, even before sync',async()=>{
+ const cards=['active','scheduled','similar','local','synced','blocked','published'].map(id=>({
+   id,copyId:'physical-'+id,status:['blocked','published'].includes(id)?id:'needs_review',
+   externalListing:id==='synced'?{state:'active'}:null,
+ }))
+ const conflicts=async(_,id,card)=>card.copyId==='physical-local'?[]:[{sameCopy:['active','scheduled'].includes(id)}]
+ const full=await excludeListedCopies(cards,conflicts)
+ const summary=await excludeListedCopies(cards,conflicts,true)
+ assert.deepEqual(summary,full)
+ assert.equal(readyCount(summary),2)
+ assert.equal(readyCount(await excludeListedCopies(cards,async()=>{throw Error('offline')},true)),4)
+})
+
+test('product names on inserts select a verified list for that season only',()=>{
+ const insert={...chrome,brand:'Topps Chrome',set:'Instinct',family:'Instinct'}
+ const entry=finishList(catalog,insert)
+ assert.equal(finishList(catalog,{...chrome,family:'Instinct'}),entry)
+ assert.equal(finishList(catalog,{...insert,year:'2025'}),null)
+ assert.ok(entry.names.includes('Refractor') && !entry.names.includes('Football Leather Refractor'))
+ assert.equal(finishList(catalog,{...chrome,year:'2025',brand:'Panini Select',set:'Select Football'}).release,'2025 Panini Select Football')
+ assert.ok(finishList(catalog,{...chrome,year:'2025-26',set:'Stadium Club Chrome',sport:'Basketball'}).names.includes('Purple Refractor'))
+ assert.ok(finishList(catalog,{...chrome,set:'Flagship Football'}).names.includes('Rainbow Foil'))
+ for(const row of catalog.values()) {
+   assert.equal(new Set(row.names).size,row.names.length)
+   assert.ok(row.names.every(n=>n && !/[–—-]$| 1$/.test(n)))
+ }
 })
