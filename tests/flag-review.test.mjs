@@ -183,3 +183,53 @@ test('product names on inserts select a verified list for that season only',()=>
    assert.ok(row.names.every(n=>n && !/[–—-]$| 1$/.test(n)))
  }
 })
+
+test('FrozenFractors keep each exact /0 stamp and a separate run of five across review and listing',async t=>{
+ const {initialListing}=await import('../lib/listingDraft.mjs')
+ const {cardBadges}=await import('../lib/cardBadges.mjs')
+ const fb=finishList(catalog,{...chrome,year:'2025'})
+ assert.equal(matchingFinish(fb,'Frozenfractor'),'FrozenFractor')
+ for (const n of [1,2,3,4,5]) {
+  const serial='-'+n+'/0'
+  const f=await setup(t,{copy:{parallel:'FrozenFractor',serial:n===2?'−2 / 0':serial,printRun:0}})
+  assert.equal(f.item.values.serial,serial)
+  assert.equal(f.item.values.printRun,'5')
+  assert.ok(f.item.questions.fields.includes('serial'))
+  await f.save()
+  const c=await f.copy(),review=await f.review()
+  assert.equal(c.serial,serial)
+  assert.equal(c.printRun,5)
+  assert.equal(review.identity.serial,serial)
+  assert.equal(review.identity.printRun,5)
+  assert.equal(review.issue,null)
+  const edit=(await cardEditMap(f.db)).get('card').data
+  assert.equal(edit.serial,serial)
+  assert.equal(edit.printRun,5)
+  const draft=initialListing({capture:review,metadata:{...c,year:c.season,printRun:null}})
+  assert.ok(draft.title.includes(serial))
+  assert.equal(draft.attributes['Serial Number'],serial)
+  assert.equal(draft.attributes['Print Run'],'5')
+  assert.ok(cardBadges(c).some(b=>b.label==='SN '+serial))
+ }
+})
+test('a switched parallel requires the actual stamp and cannot convert an ordinary 5/5',async t=>{
+ const f=await setup(t,{copy:{serial:'5/5'}})
+ assert.equal(f.item.values.serial,'5')
+ for(const serial of ['5','5/5','5/0','-6/0','-5/5','-0/0','-1/1','']) {
+  await assert.rejects(f.save({parallel:'FrozenFractor',serial}),e=>e.status===400 && /stamp/.test(e.message))
+ }
+ await assert.rejects(f.save({parallel:'FrozenFractor',serial:'-5/0',printRun:'55'}),/print run is 5/)
+ assert.equal((await f.copy()).serial,'5/5')
+ assert.ok((await f.review()).issue)
+ await f.save({parallel:'FrozenFractor',serial:'-5/0',printRun:'5'})
+ assert.equal((await f.copy()).serial,'-5/0')
+})
+test('selecting FrozenFractor adds the run on a previously unnumbered card and keeps ordinary validation strict',async t=>{
+ const f=await setup(t)
+ for(const [serial,printRun] of [['-5/0','5'],['-5','5'],['5','0'],['0','5'],['6','5']]){
+  await assert.rejects(f.save({parallel:'Gold Refractor',serial,printRun}),e=>e.status===400)
+ }
+ await f.save({parallel:'Frozenfractor',serial:'-1/0'})
+ assert.equal((await f.copy()).printRun,5)
+ assert.equal((await f.copy()).serial,'-1/0')
+})
