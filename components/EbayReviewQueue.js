@@ -1,462 +1,358 @@
 'use client'
 
-import {useState, useEffect, useCallback, useRef} from 'react'
-import Link from 'next/link'
-import {useRouter} from 'next/navigation'
-import Composer from './ListingComposer'
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
+import Composer,{PhotoZoom} from './ListingComposer'
+import {auctionInstant,destination,destinations,easternTime,holding,initialTerms,parallelLabel,readyBadges,readyTitle,termsError} from '../lib/readyTerms.mjs'
+import {matches,normalize} from '../lib/inventoryLookup.mjs'
+import {readyCount,toList} from '../lib/workflowCounts.mjs'
 import styles from './EbayReviewQueue.module.css'
 
-import {toList,needsAttention,readyCount} from '../lib/workflowCounts.mjs'
-const reviewed = card => card.status === 'verified'
-const filters = [
- ['unlisted', 'To review', toList],
- ['price', 'Needs price', item => toList(item) && item.price == null],
- ['verified', 'Fee review', reviewed],
- ['blocked', 'Attention', needsAttention],
- ['all', 'All', () => true]
+const endpoint='/api/admin/listings'
+const money=(amount,currency='USD')=>new Intl.NumberFormat('en-US',{style:'currency',currency}).format(amount)
+const filters=[
+ ['all','To review',()=>true],
+ ['price','Needs price',card=>card.price==null && card.listingTerms?.format!=='auction'],
+ ['suggested','Recommended',card=>card.suggestedPrice!=null],
+ ['drafts','Drafts',card=>!!card.listingTerms],
 ]
-const statusLabels = {
- verified: 'Ready for fee review',
- published: 'Listed',
- draft: 'Draft saved',
- needs_review: 'To review',
- blocked: 'Needs attention',
- uncertain: 'Check listing status',
- publishing: 'Publishing'
-}
-
-export default function EbayReviewQueue({query}) {
- const {batch, card, q} = query
- const [cards, setCards] = useState([])
- const [loading, setLoading] = useState(true)
- const [error, setError] = useState('')
- const [search, setSearch] = useState(q)
- const [filter, setFilter] = useState(card ? 'all' : 'unlisted')
- const [selected, setSelected] = useState()
- const [switching, setSwitching] = useState(false)
- const [pendingBatch, setPendingBatch] = useState(null)
- const [batchView,setBatchView] = useState(!card)
- const [savingBatch,setSavingBatch] = useState(false)
- const editor = useRef(null)
- const router = useRouter()
-
- const load = useCallback(async () => {
-  try {
-   const response = await fetch('/api/admin/ebay-queue', {cache: 'no-store'})
-   const data = await response.json()
-   if (!response.ok) throw Error(data.error)
-
-   const scoped = data.cards.filter(item => (!item.externalListing || item.id === card) && (item.status !== 'published' || item.id === card) && (!batch || item.batchId === batch))
-   const terms = q.toLowerCase().split(/\s+/).filter(Boolean)
-   const firstMatch = scoped.find(item => toList(item) && matchesSearch(item, terms))
-   setCards(data.cards)
-   window.dispatchEvent(new CustomEvent('eetee-workflow-updated',{detail:{counts:{ready:readyCount(data.cards)},refresh:false}}))
-   setSelected(current => current === null ? null : (
-    scoped.find(item => item.id === current)?.id ||
-    scoped.find(item => item.id === card)?.id ||
-    firstMatch?.id ||
-    null
-   ))
-   setError('')
-  } catch (err) {
-   setError(err.message)
-  } finally {
-   setLoading(false)
-  }
- }, [batch, card, q])
-
- useEffect(() => {
-  load()
-  window.addEventListener('eetee-card-updated', load)
-  return () => window.removeEventListener('eetee-card-updated', load)
- }, [load])
-
- const batches = new Map(cards.filter(item => item.batchId).map(item => [item.batchId, item.batch || 'Capture batch']))
- const batchName = batches.get(batch)
- const scoped = cards.filter(item => (!item.externalListing || item.id === card) && (item.status !== 'published' || item.id === card) && (!batch || item.batchId === batch))
- const [, , matchesFilter] = filters.find(([id]) => id === filter)
- const terms = search.toLowerCase().split(/\s+/).filter(Boolean)
- const shown = scoped.filter(item => matchesFilter(item) && matchesSearch(item, terms))
-
- async function flushEdits(action) {
-  setSwitching(true)
-  try {
-   await editor.current?.flush()
-   action()
-   setError('')
-  } catch (err) {
-   setError('Could not save your edits. ' + err.message)
-  } finally {
-   setSwitching(false)
-  }
- }
-
- function select(id) {
-  if (id === selected) return
-  flushEdits(() => {
-   setSelected(id)
-   window.scrollTo({top: 0, behavior: 'instant'})
-  })
- }
-
- function selectFilter(id, match) {
-  if (id === filter) return
-  const candidates = scoped.filter(item => match(item) && matchesSearch(item, terms))
-  if (candidates.some(item => item.id === selected)) {
-   setFilter(id)
-   return
-  }
-  flushEdits(() => {
-   setFilter(id)
-   setSelected(candidates[0]?.id ?? null)
-  })
- }
-
- function selectBatch(id) {
-  flushEdits(() => {
-   setPendingBatch(id)
-   router.push(id ? '/admin/ready?batch=' + encodeURIComponent(id) : '/admin/ready')
-  })
- }
-
- return (
-  <section className={styles.page}>
-   <header>
-    <div>
-     <h1>Ready</h1>
-     {batchName && <p className={styles.batchName}>{batchName}</p>}
-     <p>Review the cards, set listing terms, and publish to eBay.</p>
-    </div>
-    <div className={styles.headerActions}>
-     <Link href="/admin/processing">Batch processing</Link>
-     <button disabled={switching || savingBatch} onClick={() => flushEdits(() => setBatchView(!batchView))}>{batchView ? 'Card detail' : 'Batch review'}</button>
-     <button disabled={savingBatch} onClick={load}>Refresh</button>
-    </div>
-   </header>
-   <div className={batchView ? undefined : styles.workspace}>
-    <aside className={styles.sidebar}>
-     <label className={styles.search}>
-      Capture batch
-      <select value={pendingBatch ?? batch} onChange={event => selectBatch(event.target.value)} disabled={loading || switching || savingBatch || pendingBatch !== null}>
-       <option value="">All batches &amp; inventory</option>
-       {batch && !batchName && <option value={batch}>Selected capture batch</option>}
-       {[...batches].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-      </select>
-     </label>
-     <nav aria-label="Listing queue filters" className={styles.tabs}>
-      {filters.map(([id, label, match]) => (
-       <button key={id} aria-pressed={filter === id} disabled={switching || savingBatch || pendingBatch !== null} onClick={() => selectFilter(id, match)}>
-        {label} <span>{scoped.filter(match).length}</span>
-       </button>
-      ))}
-     </nav>
-     <label className={styles.search}>
-      Find a card
-      <input disabled={savingBatch} value={search} onChange={event => setSearch(event.target.value)} placeholder="Player, set, parallel, number"/>
-     </label>
-     {loading && <p role="status">Loading cards…</p>}
-     <p className={styles.count}>{shown.length} {shown.length === 1 ? 'card' : 'cards'}</p>
-     {!batchView && <div className={styles.cards}>
-      {shown.map(item => (
-       <button key={item.id} className={styles.card} aria-pressed={selected === item.id} disabled={switching || savingBatch || pendingBatch !== null} onClick={() => select(item.id)}>
-        <img src={item.front} alt="" loading="lazy"/>
-        <span>
-         <strong>{item.player}</strong>
-         <small>{item.year} {item.set} · #{item.number}</small>
-         <small>{item.parallel || 'Base / finish to review'}{item.serial ? ' · ' + item.serial : ''}</small>
-         <b>{item.price == null ? 'Needs a price' : '$' + item.price.toFixed(2)}</b>
-         <em>{statusLabels[item.status] || item.status}</em>
-        </span>
-       </button>
-      ))}
-     </div>}
-     {!loading && !shown.length && <p>No cards in this view.</p>}
-    </aside>
-    <div className={styles.review}>
-     {error && <p role="alert" className={styles.error}>{error}</p>}
-     <div hidden={!batchView}><BatchReview cards={shown} busy={savingBatch} setBusy={setSavingBatch} onSaved={load} onOpen={id => {setSelected(id);setBatchView(false)}}/></div>
-     {!batchView && (selected ? <Composer ref={editor} key={selected} cardId={selected} onUpdated={load}/> : !loading && shown.length > 0 && <p>Select a card to begin.</p>)}
-    </div>
-   </div>
-  </section>
- )
-}
-
-function matchesSearch(card, terms) {
- const details = [card.player, card.year, card.set, card.parallel, card.number, card.serial, card.batch].join(' ').toLowerCase()
- return terms.every(word => details.includes(word))
-}
-
-
-const listingEndpoint = '/api/admin/listings'
-const dollars = value => new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(value)
-const editable = card => ['needs_review','draft','verified'].includes(card.status)
-const money = /^(?:[0-9]+(?:\.[0-9]{1,2})?|\.[0-9]{1,2})$/
-const asInput = value => value == null ? '' : Number(value).toFixed(2)
-
-function localStart(value) {
- const date = new Date(value)
- return value && Number.isFinite(date.getTime())
-  ? new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16) : ''
-}
-
-function initialTerms(card) {
- const draft = card.listingTerms || {}
- const auction = draft.format === 'auction'
- return {
-  format: auction ? 'auction' : 'fixed',
-  bin: asInput(auction ? card.suggestedPrice : card.price),
-  bid: auction ? asInput(draft.price) : '0.99',
-  offers: draft.bestOfferEnabled === true,
-  startMode: auction && draft.startMode === 'scheduled' ? 'scheduled' : 'now',
-  startAt: localStart(draft.startAt),
-  duration: draft.duration || 7,
- }
-}
-
-function termsError(terms) {
- const auction = terms.format === 'auction'
- const value = (auction ? terms.bid : terms.bin).trim()
- if(!money.test(value) || Number(value)<0.01 || Number(value)>1000000) return auction ? 'Enter a valid starting bid.' : 'Enter a valid Buy It Now price.'
- if(auction && terms.startMode === 'scheduled' && !(Date.parse(terms.startAt)>=Date.now()+600000))
-  return 'Schedule at least 10 minutes ahead.'
- return ''
-}
-
-async function listingRequest(url,body) {
- const response = await fetch(url,body ? {
-  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
- } : {cache:'no-store'})
- const data = await response.json()
- if(!response.ok) throw Error(data.error || 'Could not complete the listing action. Check Details for the current state.')
+const formats=[['fixed','Buy It Now'],['auction','Auction'],['keep','Don’t List']]
+const without=(obj,ids)=>Object.fromEntries(Object.entries(obj).filter(([id])=>!ids.has(id)))
+const dateLabel=iso=>new Date(iso).toLocaleString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' ET'
+async function request(url,body) {
+ const r=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'})
+ const data=await r.json()
+ if(!r.ok)throw Error(data.error||'Could not verify this change. Refresh to check its status.')
  return data
 }
 
-async function verifySelected(card,terms) {
- const qs = new URLSearchParams({cardId:card.id,marketplace:'ebay'})
- const detail = await listingRequest(listingEndpoint+'?'+qs)
- const {draft,sourceRevision,availabilityError,sourceChanged} = detail
- if(availabilityError) throw Error(availabilityError)
- const text = value => String(value??'').trim().replace(/\s+/g,' ').toLowerCase()
- const changed = ['player','year','set','number','parallel','serial'].some(key=>text(card[key])!==text(detail.card.metadata[key]))
- if(sourceChanged || changed || ['published','publishing','uncertain'].includes(draft.status) || Number(draft.revision)!==(card.listingTerms?.revision||0))
-  throw Error('This card or its draft changed. Refresh and check Details.')
- const auction = terms.format === 'auction'
- const price = Number(auction ? terms.bid : terms.bin)
- const ground = (auction || price>20) && draft.data.shippingProfileId === '271539890012'
- const error = termsError(terms)
- if(error) throw Error(error)
- const data = {
-  ...draft.data,format:terms.format,price,duration:terms.duration,
-  ...(draft.data.format!==terms.format?{paymentPolicySelection:'automatic'}:{}),
-  ...(auction ? {bestOfferEnabled:terms.offers} : {}),
-  ...(ground ? {shippingProfileId:'271651693012',package:{...draft.data.package,height:2,weightOz:5}} : {}),
-  startMode:auction ? terms.startMode : '',
-  startAt:auction && terms.startMode==='scheduled' ? new Date(terms.startAt).toISOString() : '',
-  priceSource:auction ? 'Starting bid set in Ready' : 'Buy It Now price confirmed in Ready',
+async function prepare(card,terms) {
+ const problem=termsError(terms)
+ if(problem)throw Error(problem)
+ const detail=await request(endpoint+'?'+new URLSearchParams({cardId:card.id}))
+ const {draft,sourceRevision,availabilityError}=detail
+ if(availabilityError)throw Error(availabilityError)
+ const changed=['player','year','set','number','parallel','serial'].some(k=>normalize(card[k])!==normalize(detail.card.metadata[k]))
+ if(changed || card.revision!==detail.card.revision || (detail.card.decision?.revision||0)!==card.decisionRevision ||
+    !['draft','verified'].includes(draft.status) || draft.revision!==(card.listingTerms?.revision||0))
+   throw Error('Card or draft changed. Refresh and review it again.')
+ const kind=destination(terms),auction=kind==='auction'
+ const price=holding(kind)?null:Number(auction?terms.bid:terms.bin)
+ const title=terms.title.trim()
+ const summary={card,terms,kind,price,title}
+ if(kind==='site'||holding(kind))return {...summary,local:{
+   action:'decide',kind,price,title,cardId:card.id,revision:draft.revision,decisionRevision:card.decisionRevision,sourceRevision,
+ }}
+ const base=draft.data
+ if(detail.sourceChanged && !detail.refreshed)throw Error('This draft has older card details. Check the eBay draft before saving.')
+ const ground=(auction||price>20)&&base.shippingProfileId==='271539890012'
+ const data={
+  ...base,title,duplicateAcknowledged:title===base.title?base.duplicateAcknowledged:[],format:terms.format,price,duration:terms.duration,includeStorefront:kind==='both',
+  ...(base.format!==terms.format?{paymentPolicySelection:'automatic'}:{}),
+  ...(auction?{bestOfferEnabled:terms.offers}:{}),
+  ...(ground?{shippingProfileId:'271651693012',package:{...base.package,height:2,weightOz:5}}:{}),
+  startMode:auction?terms.startMode:'',
+  startAt:auction&&terms.startMode==='scheduled'?auctionInstant(terms.startAt):'',
+  priceSource:auction?'Starting bid set in Ready':'Buy It Now price confirmed in Ready',
   checks:{images:true,identity:true,copy:true,attributes:true,terms:true},
  }
- const saved = await listingRequest(listingEndpoint,{action:'save',cardId:card.id,revision:draft.revision,sourceRevision,data})
- const checked = await listingRequest(listingEndpoint,{action:'verify',id:saved.id,revision:saved.revision})
- return {card,data,checked}
+ const saved=await request(endpoint,{action:'save',cardId:card.id,revision:draft.revision,sourceRevision,data})
+ const checked=await request(endpoint,{action:'verify',id:saved.id,revision:saved.revision})
+ return {...summary,data:saved.data,checked}
 }
 
-async function eachSelected(items,work) {
- const results = []
- for(let start=0;start<items.length;start+=2) {
-  const batch = items.slice(start,start+2)
-  results.push(...await Promise.all(batch.map(async item=>{
-   try{return {item,value:await work(item)}}
-   catch(error){return {item,error:error.message}}
+async function applyChoice({checked,local,terms}) {
+ const problem=termsError(terms)
+ if(problem)throw Error(problem)
+ const result=await request(endpoint,local?{...local,confirmed:true}:
+   {action:'publish',id:checked.id,revision:checked.revision,confirmed:true})
+ if(local ? result.cardId!==local.cardId||result.kind!==local.kind : result.status!=='published')
+  throw Error('Confirmation unavailable. Refresh before retrying.')
+ return result
+}
+
+async function each(items,work) {
+ const results=[]
+ for(let i=0;i<items.length;i+=2) {
+  results.push(...await Promise.all(items.slice(i,i+2).map(async item=>{
+   try{return {item,value:await work(item)}}catch(error){return {item,error:error.message}}
   })))
  }
  return results
 }
 
-function AuctionFields({terms,update}) {
- return <div className="mt-2 grid gap-2 sm:grid-cols-2">
-  <label>Duration<select value={terms.duration} onChange={event=>update({duration:Number(event.target.value)})}>
-   {[3,5,7,10].map(days=><option key={days} value={days}>{days} days</option>)}
-  </select></label>
-  <label>Start<select value={terms.startMode} onChange={event=>update({startMode:event.target.value})}>
-   <option value="now">When published</option><option value="scheduled">Schedule</option>
-  </select></label>
-  {terms.startMode==='scheduled'&&<label className="sm:col-span-2">Start date and time (local)
-   <input type="datetime-local" value={terms.startAt} onChange={event=>update({startAt:event.target.value})}/>
-  </label>}
-  <label className="sm:col-span-2 flex items-center gap-2"><input type="checkbox" checked={terms.offers} onChange={event=>update({offers:event.target.checked})}/>Allow Best Offer</label>
- </div>
+function Dialog({name,children,close,busy,wide=false}) {
+ const ref=useRef()
+ useEffect(()=>{
+  const el=ref.current,overflow=document.body.style.overflow
+  document.body.style.overflow='hidden'
+  el.showModal()
+  return ()=>{el.close();document.body.style.overflow=overflow}
+ },[])
+ return <dialog ref={ref} aria-label={name} data-wide={wide} className={styles.dialog}
+  onCancel={e=>{e.preventDefault();if(!busy)close()}}>
+  {children}
+ </dialog>
 }
 
-function ReadyPhoto({item,side,disabled,onSaved}) {
- const [small,setSmall]=useState(false)
- const [file,setFile]=useState(null)
- const [busy,setBusy]=useState(false)
- const [error,setError]=useState('')
- const url=item[side]
- async function attach(){
-  if(!file||busy)return
-  setBusy(true);setError('')
-  try{
-   const response=await fetch(url,{method:'POST',headers:{'Content-Type':'image/jpeg'},body:file})
-   const result=await response.json()
-   if(!response.ok||result.cardId!==item.id||result.side!==side||!result.scan)
-    throw Error(result.error||'Could not verify the scan. Refresh this card.')
-   setFile(null)
-   await onSaved()
-  }catch(e){setError(e.message||'Could not save the scan.')}
-  finally{setBusy(false)}
- }
- return <div>
-  <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={side+' of '+item.player} loading="lazy" className="h-20 w-14 object-contain"
-   onLoad={e=>setSmall(Math.max(e.currentTarget.naturalWidth,e.currentTarget.naturalHeight)<500)}/></a>
-  {small&&item.catalogPhoto&&!url.includes('&scan=')&&<details className="mt-1 max-w-[12rem] text-xs">
-   <summary className="cursor-pointer text-amber-900">Small {side}</summary>
-   <p>Attach a larger JPEG of this exact {side} for listing review. Minimum 500 px, up to 3 MB.</p>
-   <input type="file" accept="image/jpeg" className="my-2 block w-full" aria-label={'Larger '+side+' scan for '+item.player}
-    disabled={disabled||busy} onChange={e=>{setError('');setFile(e.target.files[0]||null)}}/>
-   {file&&<button type="button" className="font-semibold underline" disabled={busy||disabled} onClick={attach}>{busy?'Saving…':'Save '+side+' scan'}</button>}
-   {error&&<p role="alert">{error}</p>}
-  </details>}
- </div>
-}
-
-async function confirmFinish(item) {
- const url='/api/admin/cards/'+encodeURIComponent(item.id)
- const card=await listingRequest(url)
- if(!item.parallel || card.id!==item.id || ['player','year','set','number','parallel'].some(k=>String(card.metadata[k]??'')!==String(item[k]??'')))
-  throw Error('Card details changed. Refresh before confirming.')
- // Save just the suggested finish as an explicit edit, including when the
- // display text already matches. Do not change a draft or its listing terms.
- const response=await fetch(url,{method:'PATCH',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({metadata:card.metadata,revision:card.revision,changedFields:['parallel']})})
- const saved=await response.json()
- if(!response.ok||saved.card?.id!==item.id||saved.card?.metadata.parallel!==item.parallel)
-  throw Error(saved.error||'Could not confirm the parallel. Refresh and check the card.')
-}
-
-function BatchReview({cards,busy,setBusy,onSaved,onOpen}) {
- const [edits,setEdits]=useState({})
- const [selected,setSelected]=useState({})
- const [verified,setVerified]=useState([])
- const [results,setResults]=useState({})
- const [message,setMessage]=useState('')
- const getTerms=card=>({...initialTerms(card),...edits[card.id]})
- const eligible=cards.filter(card=>editable(card)&&!termsError(getTerms(card)))
- const chosen=cards.filter(card=>selected[card.id]&&editable(card))
- const checking=verified.length>0
- const disabled=busy||checking
-
- function update(card,patch) {
-  setEdits(previous=>({...previous,[card.id]:{...initialTerms(card),...previous[card.id],...patch}}))
-  setSelected(previous=>({...previous,[card.id]:true}))
- }
-
- async function confirmParallel(item) {
-  setBusy(true);setMessage('')
-  try {
-   await confirmFinish(item)
-   setMessage(item.player+' · '+item.parallel+' confirmed.')
-   await onSaved()
-  } catch(e){setMessage(e.message)}
-  finally{setBusy(false)}
- }
-
- async function review() {
-  setBusy(true);setMessage('Checking '+chosen.length+' selected listings with eBay…')
-  try {
-   const outcomes=await eachSelected(chosen,card=>verifySelected(card,getTerms(card)))
-   const valid=outcomes.filter(item=>item.value).map(item=>item.value)
-   setVerified(valid)
-   setResults(previous=>({...previous,...Object.fromEntries(outcomes.map(({item,error})=>[item.id,{message:error || 'Verified by eBay'}]))}))
-   setMessage(valid.length+' verified · '+(outcomes.length-valid.length)+' need attention')
-   await onSaved()
-  } finally {setBusy(false)}
- }
-
- async function publish() {
-  setBusy(true);setMessage('Submitting '+verified.length+' listings to eBay…')
-  try {
-   const outcomes=await eachSelected(verified,({checked,data})=>{
-    if(data.startMode==='scheduled' && Date.parse(data.startAt)<Date.now()+600000)
-     throw Error('Choose a later auction start and verify again.')
-    return listingRequest(listingEndpoint,{action:'publish',id:checked.id,revision:checked.revision,confirmed:true})
-   })
-   const sent=outcomes.filter(item=>item.value)
-   const sentIds=new Set(sent.map(({item})=>item.card.id))
-   setSelected(previous=>Object.fromEntries(Object.entries(previous).filter(([id])=>!sentIds.has(id))))
-   setEdits(previous=>Object.fromEntries(Object.entries(previous).filter(([id])=>!sentIds.has(id))))
-   setResults(previous=>({...previous,...Object.fromEntries(outcomes.map(({item,value,error})=>[item.card.id,{
-    message:error || (item.data.startMode==='scheduled'?'Scheduled on eBay':'Published on eBay'),url:value?.url,
-   }]))}))
-   setVerified([])
-   setMessage(sent.length+' submitted · '+(outcomes.length-sent.length)+' need attention')
-   await onSaved()
-  } finally {setBusy(false)}
- }
-
- const fees=verified.map(({checked})=>checked.feeReport?.total)
- const currency=verified[0]?.checked.feeReport?.currency || 'USD'
- const total=fees.every(Number.isFinite)&&verified.every(({checked})=>(checked.feeReport?.currency||'USD')===currency)
-  ? new Intl.NumberFormat('en-US',{style:'currency',currency}).format(fees.reduce((sum,amount)=>sum+amount,0)) : null
-
- return <section aria-label="Batch listing review" className="mt-4">
-  <div className="flex flex-wrap items-center gap-3 py-3">
-   <button type="button" disabled={disabled||!eligible.length} onClick={()=>setSelected(Object.fromEntries(eligible.map(item=>[item.id,true])))}>Select all with listing terms</button>
-   <button type="button" disabled={disabled||!chosen.length} onClick={()=>setSelected({})}>Clear selection</button>
-   <button type="button" className="rounded-md bg-sky-800 px-4 py-2 font-semibold text-white disabled:opacity-50" disabled={disabled||!chosen.length||chosen.some(card=>termsError(getTerms(card)))} onClick={review}>Review &amp; publish{chosen.length?' '+chosen.length:''}</button>
-   <span role="status">{message}</span>
-  </div>
-  {chosen.length>0&&!checking&&<p className="mb-3 text-sm">Review the selected photos and card details. Next, check eBay’s fees before publishing.</p>}
-  {checking&&<section className="mb-4 rounded-lg border border-slate-300 bg-white p-4 text-slate-900" aria-label="Confirm eBay publication">
-   <h2 className="font-semibold">Confirm {verified.length} eBay {verified.length===1?'listing':'listings'}</h2>
-   <ul className="my-2 space-y-2">{verified.map(({card,data,checked})=><li key={card.id}>
-    <strong>{data.title}</strong> · {data.format==='auction' ? `${data.duration}-day auction · ${dollars(data.price)} start · ${data.bestOfferEnabled?'offers on':'offers off'}` : `Buy It Now · ${dollars(data.price)}`}
-    {data.startMode==='scheduled'&&' · '+new Date(data.startAt).toLocaleString()}
-    {data.shippingProfileId==='271651693012'&&' · USPS Ground Advantage'}
-    {checked.warnings?.length>0&&<details><summary>eBay validation notes</summary>{checked.warnings.map((warning,i)=><p key={i}>{warning}</p>)}</details>}
-   </li>)}</ul>
-   <p>Estimated insertion fees {total || 'unavailable'}. eBay calculates the actual fees at publication.</p>
-   <div className="mt-3 flex flex-wrap gap-3">
-    <button type="button" className="rounded-md bg-sky-800 px-4 py-2 font-semibold text-white" disabled={busy} onClick={publish}>Publish {verified.length} on eBay</button>
-    <button type="button" disabled={busy} onClick={()=>{setVerified([]);setMessage('')}}>Edit selection</button>
+function Auction({item,terms,save,close}) {
+ const [t,set]=useState({...terms,format:'auction'})
+ const change=patch=>set(current=>({...current,...patch}))
+ const [date,time]=t.startAt.split('T')
+ const error=termsError({...t,title:undefined})
+ return <Dialog name="Auction settings" close={close}>
+  <form onSubmit={e=>{e.preventDefault();if(!error)save(t)}}>
+   <h2>Auction settings</h2>
+   <p>{terms.title}</p>
+   <div className={styles.auctionGrid}>
+    <label>Starting bid ($)<input type="text" inputMode="decimal" required value={t.bid} onChange={e=>change({bid:e.target.value})}/></label>
+    <label>Duration<select value={t.duration} onChange={e=>change({duration:+e.target.value})}>
+     {[3,5,7,10].map(d=><option key={d} value={d}>{d} days</option>)}
+    </select></label>
+    <label className={styles.full}>Start<select value={t.startMode} onChange={e=>change({startMode:e.target.value})}>
+     <option value="scheduled">Schedule on eBay</option><option value="now">When published</option>
+    </select></label>
+    {t.startMode==='scheduled'&&<>
+     <label>Start date<input type="date" required min={easternTime(Date.now()).slice(0,10)} value={date} onChange={e=>change({startAt:e.target.value+'T'+time})}/></label>
+     <label>Time (Eastern)<input type="time" required value={time} onChange={e=>change({startAt:date+'T'+e.target.value})}/></label>
+    </>}
+    <label className={styles.full+' '+styles.check}><input type="checkbox" checked={t.offers} onChange={e=>change({offers:e.target.checked})}/>Allow Best Offer</label>
    </div>
+   {error&&<p role="alert" className={styles.error}>{error}</p>}
+   <div className={styles.actions}><button type="button" onClick={close}>Cancel</button><button type="submit" disabled={!!error} className={styles.primary}>Apply auction settings</button></div>
+  </form>
+ </Dialog>
+}
+
+function Confirmation({entries,failed,busy,publish,close}) {
+ const ebay=entries.filter(e=>e.checked)
+ const kept=entries.filter(e=>holding(e.kind)).length
+ const currency=ebay[0]?.checked.feeReport?.currency||'USD'
+ const fees=ebay.map(e=>e.checked.feeReport?.total)
+ const total=fees.every(Number.isFinite)&&ebay.every(e=>(e.checked.feeReport?.currency||'USD')===currency)
+   ? money(fees.reduce((n,x)=>n+x,0),currency):'unavailable'
+ const saleCount=entries.length-kept
+ const label=[saleCount?'Publish '+saleCount:'',kept?'Keep '+kept:''].filter(Boolean).join(' · ')
+ return <Dialog name="Confirm decisions" close={close} busy={busy} wide>
+  <h2>Confirm decisions</h2>
+  {failed>0&&<p className={styles.error}>{failed} could not be verified and will stay out of this submission.</p>}
+  {entries.some(e=>e.kind==='both')&&<p>Cards listed in both places appear on eetee.cards with a Buy on eBay link. Each copy has one checkout.</p>}
+  {kept>0&&<p>Kept cards stay in inventory and are removed from sale on eetee.cards.</p>}
+  <ul className={styles.summary}>{entries.map(({card,kind,price,title,data,checked})=>
+   <li key={card.id}><strong>{title}</strong><div>{destinations[kind]}
+    {kind==='auction'?' · '+data.duration+' days · '+money(price)+' starting bid · '+(data.startAt?dateLabel(data.startAt):'Start immediately')+' · Offers '+(data.bestOfferEnabled?'on':'off'):price!=null?' · Buy It Now '+money(price):''}
+   </div>
+   {data&&<small>{data.shippingProfileId==='271651693012'?'USPS Ground Advantage':'Selected shipping policy'}</small>}
+   {checked?.warnings?.length>0&&<details><summary>eBay validation notes</summary>{checked.warnings.map((warning,i)=><p key={i}>{warning}</p>)}</details>}
+  </li>)}</ul>
+  {ebay.length>0&&<p>Estimated eBay insertion fees {total}. Final fees are calculated at publication.</p>}
+  <div className={styles.actions}>
+   <button disabled={busy} onClick={close}>Back to edit</button>
+   <button className={styles.primary} disabled={busy} onClick={publish}>{busy?'Saving…':label}</button>
+  </div>
+ </Dialog>
+}
+
+function ReadyRow({item,terms,selected,disabled,update,toggle,open,error}) {
+ const fixed=terms.format==='fixed',auction=terms.format==='auction'
+ const issue=error||(selected?termsError(terms):'')
+ const finish=parallelLabel(item.parallel)
+ return <article className={styles.row} data-selected={selected} aria-label={item.title}>
+  <input className={styles.select} aria-label={'Select '+item.title} type="checkbox" checked={selected} disabled={disabled} onChange={toggle}/>
+  <div className={styles.photos}>{['front','back'].map(side=>
+   <button key={side} type="button" aria-label={'Enlarge '+side+' of '+item.player} onClick={()=>open('photo',side)}>
+    <img src={item[side]} alt={side+' of '+item.player} loading="lazy" decoding="async"/>
+    <span>{side}</span>
+   </button>)}</div>
+  <div className={styles.identity}>
+   <label className={styles.title}>
+    <span>Proposed eBay listing title <b data-limit={terms.title.length===80}>{terms.title.length}/80</b></span>
+    <textarea aria-label={'Proposed eBay listing title for '+item.player} maxLength={80} rows={2} disabled={disabled}
+     value={terms.title} onKeyDown={e=>{if(e.key==='Enter')e.preventDefault()}}
+     onChange={e=>update({title:e.target.value.replace(/[\r\n]+/g,' ')})}/>
+   </label>
+   <div className={styles.badges}>{item.badges.map(b=><span key={b.label} title={b.title} data-badge={b.label}>{b.label}{b.detail?' '+b.detail:''}</span>)}</div>
+   {finish&&<div className={styles.parallel}><span>Parallel</span> {finish}</div>}
+   {item.priceBasis&&<div className={styles.basis}>{money(item.suggestedPrice)} suggested · {item.priceBasis}</div>}
+   {item.listingTerms&&<small>Saved draft</small>}
+  </div>
+  <div className={styles.decision}>
+   <div role="group" className={styles.formats} aria-label={'Listing format for '+item.player}>
+    {formats.map(([key,label])=><button type="button" key={key} disabled={disabled} aria-pressed={key===terms.format}
+     onClick={()=>key==='auction'?open('auction'):update({format:key})}>{label}</button>)}
+   </div>
+   {auction&&<button type="button" className={styles.settings} disabled={disabled} onClick={()=>open('auction')}>
+    {money(+terms.bid)} · {terms.duration} days · Offers {terms.offers?'on':'off'}<br/>
+    {terms.startMode==='scheduled'?dateLabel(auctionInstant(terms.startAt)):'When published'} · <u>Edit</u>
+   </button>}
+   {terms.format==='keep'&&<label className={styles.reason}>Reason
+    <select disabled={disabled} value={terms.reason} onChange={e=>update({reason:e.target.value})}>
+     <option value="hold">Hold for later</option>
+     <option value="collection">Personal collection</option>
+    </select>
+   </label>}
+   {fixed&&terms.ebay&&<button className={styles.link} type="button" disabled={disabled} onClick={()=>open('detail')}>eBay draft</button>}
+  </div>
+  <div className={styles.price}>
+   <label>List price
+    <span data-disabled={!fixed}><b>$</b><input aria-label={'List price for '+item.player} type="text" inputMode="decimal" autoComplete="off"
+     value={fixed?terms.bin:''} placeholder={fixed?'':'N/A'} disabled={!fixed||disabled} onChange={e=>update({bin:e.target.value})}/></span>
+   </label>
+   {fixed&&item.siteAsk!=null&&<button disabled={disabled} className={styles.link} onClick={()=>update({bin:item.siteAsk.toFixed(2)})}>Use site price {money(item.siteAsk)}</button>}
+  </div>
+  <fieldset className={styles.locations} disabled={disabled||!fixed}><legend>Location</legend>
+   <label><input type="checkbox" checked={auction||fixed&&terms.ebay} onChange={e=>update({ebay:e.target.checked})}/>eBay</label>
+   <label><input type="checkbox" checked={fixed&&terms.site} onChange={e=>update({site:e.target.checked})}/>eetee.cards</label>
+  </fieldset>
+  {issue&&<div role="alert" className={styles.rowError}>{issue}{error&&auction&&<button className={styles.link} onClick={()=>open('detail')}>eBay draft</button>}</div>}
+ </article>
+}
+
+export default function EbayReviewQueue({query}) {
+ const [cards,setCards]=useState([])
+ const [loading,setLoading]=useState(true)
+ const [search,setSearch]=useState(query.q)
+ const [batch,setBatch]=useState(query.batch)
+ const [filter,setFilter]=useState('all')
+ const [selected,setSelected]=useState({})
+ const [edits,setEdits]=useState({})
+ const [errors,setErrors]=useState({})
+ const [message,setMessage]=useState('')
+ const [loadError,setLoadError]=useState('')
+ const [busy,setBusy]=useState(false)
+ const [verified,setVerified]=useState([])
+ const [modal,setModal]=useState(null)
+ const editor=useRef()
+ const fetchNumber=useRef(0)
+ const load=useCallback(async()=>{
+  const index=++fetchNumber.current
+  setLoading(true)
+  try{
+   const response=await request('/api/admin/ebay-queue')
+   if(index!==fetchNumber.current)return
+   const records=response.cards.filter(c=>toList(c)&&!c.externalListing&&!c.checks)
+   const recovered={}
+   try{
+    for(const card of records){
+     const value=sessionStorage.getItem(titleKey(card))
+     if(value!=null && value!==card.title && value.length<=80)recovered[card.id]={title:value}
+    }
+   }catch{}
+   setEdits(previous=>({...recovered,...previous}))
+   setCards(records.map(c=>{
+    const title=c.title||readyTitle(c),badges=readyBadges(c)
+    return {...c,title,badges,search:normalize([title,readyTitle(c),c.serial,c.batch,c.teams,...badges.map(b=>b.label)].join(' '))}
+   }))
+   setLoadError('')
+   window.dispatchEvent(new CustomEvent('eetee-workflow-updated',{detail:{counts:{ready:readyCount(records)},refresh:false}}))
+  }catch(e){setLoadError(e.message)}
+  finally{if(index===fetchNumber.current)setLoading(false)}
+ },[])
+ useEffect(()=>{
+  load()
+  window.addEventListener('eetee-card-updated',load)
+  return ()=>window.removeEventListener('eetee-card-updated',load)
+ },[load])
+ const batches=useMemo(()=>new Map(cards.filter(c=>c.batchId).map(c=>[c.batchId,c.batch||'Capture batch'])),[cards])
+ const scoped=useMemo(()=>cards.filter(c=>!batch||c.batchId===batch),[cards,batch])
+ const current=filters.find(([id])=>filter===id)[2]
+ const shown=scoped.filter(c=>current(c)&&matches(c.search,search))
+ const defaults=useMemo(()=>new Map(cards.map(c=>[c.id,initialTerms(c)])),[cards])
+ const terms=c=>({...defaults.get(c.id),...edits[c.id]})
+ const chosen=shown.filter(c=>selected[c.id])
+ const eligible=shown.filter(c=>!termsError(terms(c)))
+ const disabled=busy||!!verified.length||!!loadError||loading
+ const invalid=chosen.filter(c=>termsError(terms(c))).length
+ const titleKey=item=>'ready-title:'+item.id+':'+item.revision+':'+(item.listingTerms?.revision||0)
+ const close=()=>setModal(null)
+ useEffect(()=>{
+  if(!query.card||!cards.length)return
+  document.getElementById('ready-'+query.card)?.scrollIntoView({block:'center'})
+ },[query.card,!!cards.length])
+ function update(item,patch) {
+  if('title' in patch)try{sessionStorage.setItem(titleKey(item),patch.title)}catch{}
+  setEdits(prev=>({...prev,[item.id]:{...prev[item.id],...patch}}))
+  setSelected(prev=>({...prev,[item.id]:true}))
+  setErrors(prev=>without(prev,new Set([item.id])))
+ }
+ async function review() {
+  if(disabled||invalid||!chosen.length)return
+  setBusy(true);setMessage('Checking '+chosen.length+' selected…')
+  try{
+   const results=await each(chosen,c=>prepare(c,terms(c)))
+   const valid=results.filter(r=>r.value).map(r=>r.value)
+   const failed=results.filter(r=>r.error)
+   setErrors(Object.fromEntries(failed.map(r=>[r.item.id,r.error])))
+   setVerified(valid)
+   setMessage(failed.length?failed.length+' could not be verified. Check the highlighted rows.':'')
+   if(results.some(r=>r.value?.checked||r.error))await load()
+  }finally{setBusy(false)}
+ }
+ async function publish(){
+  if(busy||!verified.length)return
+  setBusy(true)
+  try{
+   const results=await each(verified,applyChoice)
+   const done=results.filter(r=>r.value)
+   const ids=new Set(done.map(r=>r.item.card.id))
+   for(const {item} of done)try{sessionStorage.removeItem(titleKey(item.card))}catch{}
+   const kept=done.filter(r=>holding(r.item.kind)).length
+   const failed=results.filter(r=>r.error)
+   setSelected(prev=>without(prev,ids));setEdits(prev=>without(prev,ids))
+   setCards(prev=>prev.filter(c=>!ids.has(c.id)))
+   setErrors(prev=>({...prev,...Object.fromEntries(failed.map(r=>[r.item.card.id,r.error]))}))
+   setVerified([])
+   setMessage([done.length-kept?(done.length-kept)+' moved to Active':'',kept?kept+' kept in inventory':'',failed.length?failed.length+' could not be confirmed. Check status before retrying.':''].filter(Boolean).join(' · '))
+   await load()
+   window.dispatchEvent(new Event('eetee-workflow-updated'))
+  }finally{setBusy(false)}
+ }
+ async function closeDetail(){
+  if(busy)return
+  setBusy(true)
+  try{await editor.current?.flush();close();await load()}
+  catch(e){setMessage(e.message)}
+  finally{setBusy(false)}
+ }
+ return <section className={styles.page}>
+  <div className={styles.heading}>
+   <div><h1>Ready <span>{cards.length}</span></h1><p>Set prices, choose where to sell, or keep cards in your collection.</p></div>
+   <button onClick={load} disabled={loading||busy}>{loading?'Loading…':'Refresh'}</button>
+  </div>
+  <div className={styles.filters}>
+   <label>Capture batch<select value={batch} disabled={busy} onChange={e=>setBatch(e.target.value)}>
+    <option value="">All batches &amp; inventory</option>
+    {batch&&!batches.has(batch)&&<option value={batch}>Selected batch</option>}
+    {[...batches].sort((a,b)=>a[1].localeCompare(b[1])).map(([id,name])=><option key={id} value={id}>{name}</option>)}
+   </select></label>
+   <label>Find a card<input type="search" disabled={busy} value={search} placeholder="Player, set, parallel, number, badge" onChange={e=>setSearch(e.target.value)}/></label>
+   <nav aria-label="Listing queue filters" className={styles.tabs}>
+    {filters.map(([id,label,match])=><button key={id} aria-pressed={filter===id} disabled={busy} onClick={()=>setFilter(id)}>{label} <span>{scoped.filter(match).length}</span></button>)}
+   </nav>
+  </div>
+  {loadError&&<p role="alert" className={styles.error}>{loadError}</p>}
+  <div className={styles.toolbar}>
+   <div className={styles.controls}>
+    <button disabled={disabled||!eligible.length} onClick={()=>setSelected(Object.fromEntries(eligible.map(c=>[c.id,true])))}>Select eligible ({eligible.length})</button>
+    <button disabled={busy||!Object.values(selected).some(Boolean)} onClick={()=>setSelected({})}>Clear</button>
+    <span>{chosen.length} selected of {shown.length} shown{invalid?' · '+invalid+' incomplete':''}</span>
+   </div>
+   <button className={styles.primary} disabled={disabled||!chosen.length||!!invalid} onClick={review}>Review decisions{chosen.length?' ('+chosen.length+')':''}</button>
+  </div>
+  {message&&<p role="status" className={styles.notice}>{message}</p>}
+  {!loading&&!shown.length&&!loadError&&<p className={styles.empty}>{cards.length?'No cards match these filters.':'No cards waiting for a listing decision.'}</p>}
+  {!!shown.length&&<section className={styles.list} aria-label="Cards awaiting decisions">
+   {shown.map(item=><div id={'ready-'+item.id} key={item.id}>
+    <ReadyRow item={item} terms={terms(item)} disabled={disabled} selected={!!selected[item.id]} error={errors[item.id]}
+     toggle={e=>setSelected({...selected,[item.id]:e.target.checked})} update={patch=>update(item,patch)}
+     open={(type,side)=>setModal({type,item,side})}/>
+   </div>)}
   </section>}
-  {Object.entries(results).filter(([,result])=>result.url).map(([id,result])=><p key={id}><a href={result.url} target="_blank" rel="noreferrer">{result.message} ↗</a></p>)}
-  {!!cards.length&&<div className="overflow-x-auto rounded-lg border border-slate-200 bg-white text-slate-900">
-   <table className="w-full min-w-[640px] text-left text-sm">
-    <thead className="bg-slate-50"><tr>{['Select','Photos','Card','Listing terms','Status'].map(label=><th key={label} scope="col" className="px-3 py-2">{label}</th>)}</tr></thead>
-    <tbody>{cards.map(item=>{
-     const terms=getTerms(item)
-     const auction=terms.format==='auction'
-     const unavailable=disabled||!editable(item)
-     return <tr key={item.id} className="border-t border-slate-200 align-top">
-      <td className="p-3"><input type="checkbox" aria-label={'Select '+item.player} checked={!!selected[item.id]} disabled={unavailable} onChange={event=>setSelected({...selected,[item.id]:event.target.checked})}/></td>
-      <td className="p-3"><div className="flex gap-2">{['front','back'].filter(side=>item[side]).map(side=><ReadyPhoto key={item[side]} item={item} side={side} disabled={unavailable} onSaved={onSaved}/>)}</div></td>
-      <th scope="row" className="p-3 font-normal"><strong>{item.player}</strong><br/>{item.year} {item.set} · #{item.number}<br/>{item.parallel || item.finishLabel || 'Finish to review'}{item.serial&&' · '+item.serial}</th>
-      <td className="p-3">
-       <fieldset disabled={unavailable} className="w-full min-w-[13rem] [&_input:not([type=checkbox])]:block [&_input:not([type=checkbox])]:w-full [&_input:not([type=checkbox])]:rounded [&_input:not([type=checkbox])]:border [&_input:not([type=checkbox])]:px-2 [&_input:not([type=checkbox])]:py-1 [&_select]:block [&_select]:w-full [&_select]:rounded [&_select]:border [&_select]:px-2 [&_select]:py-1">
-        <div role="group" aria-label={'Listing format for '+item.player} className="mb-2 inline-flex rounded-md border border-slate-300 p-0.5">
-         {[['fixed','Buy It Now'],['auction','Auction']].map(([format,label])=><button type="button" key={format} aria-pressed={terms.format===format} className={terms.format===format?'rounded bg-slate-800 px-2 py-1 font-semibold text-white':'px-2 py-1'} onClick={()=>update(item,{format})}>{label}</button>)}
-        </div>
-        <label>{auction?'Starting bid':'Buy It Now price'} (USD)<input type="number" min="0.01" step="0.01"
-         aria-label={(auction?'Starting bid for ':'Buy It Now price for ')+item.player} value={auction?terms.bid:terms.bin}
-         onChange={event=>update(item,{[auction?'bid':'bin']:event.target.value})}/></label>
-        {item.priceBasis&&<p className="mt-1 text-xs text-slate-600">{item.suggestedPrice!=null?dollars(item.suggestedPrice)+' suggested · ':''}{item.priceBasis}</p>}
-        {auction&&<AuctionFields terms={terms} update={patch=>update(item,patch)}/>}
-       </fieldset>
-       {selected[item.id]&&editable(item)&&termsError(terms)&&<p className="mt-1 text-xs text-red-800">{termsError(terms)}</p>}
-      </td>
-      <td className="p-3"><div>{results[item.id]?.message || statusLabels[item.status] || item.status}</div>
-       {item.blockers?.map(blocker=><small key={blocker} className="block">{blocker}</small>)}
-       {item.warnings?.map(warning=>item.parallelSuggested&&item.parallel&&warning==='Confirm suggested parallel'
-        ? <button type="button" key={warning} className="block text-xs font-semibold text-emerald-800 underline" disabled={unavailable} onClick={()=>confirmParallel(item)}>Confirm {item.parallel}</button>
-        : <small key={warning} className="block">{warning}</small>)}
-       <button type="button" disabled={disabled} onClick={()=>onOpen(item.id)}>Details</button>
-      </td>
-     </tr>
-    })}</tbody>
-   </table>
-  </div>}
+  {modal?.type==='photo'&&<PhotoZoom side={modal.side} card={{metadata:modal.item,images:{front:{url:modal.item.front},back:{url:modal.item.back}}}} onClose={close}/>}
+  {modal?.type==='auction'&&<Auction item={modal.item} terms={terms(modal.item)} save={t=>{update(modal.item,t);close()}} close={close}/>}
+  {modal?.type==='detail'&&<Dialog name="eBay draft" close={closeDetail} busy={busy} wide>
+   <div className={styles.draftHeader}><strong>eBay draft · Final terms come from Ready</strong><button disabled={busy} onClick={closeDetail}>Back to Ready</button></div>
+   <Composer ref={editor} cardId={modal.item.id} onUpdated={load} editOnly proposed={terms(modal.item).title}/>
+  </Dialog>}
+  {!!verified.length&&<Confirmation entries={verified} failed={Object.keys(errors).length} busy={busy} publish={publish} close={()=>{setVerified([]);setMessage('')}}/>}
  </section>
 }
