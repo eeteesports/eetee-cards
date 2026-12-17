@@ -34,7 +34,7 @@
 .identity{min-width:0;overflow-wrap:anywhere}
 .title{display:block}
 .title span{display:flex;align-items:baseline;justify-content:space-between;gap:5px;color:var(--muted);font-size:11px;font-weight:550}
-.title b{font-weight:500;font-variant-numeric:tabular-nums}
+.title b{white-space:nowrap;flex-shrink:0;font-weight:500;font-variant-numeric:tabular-nums}
 .title b[data-limit=true]{font-weight:700;color:#91450c}
 .title textarea{display:block;width:100%;border:1px solid transparent;border-radius:5px;margin:1px 0 0 -5px;padding:3px 4px;background:transparent;color:#18392e;font:650 15px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;resize:vertical;field-sizing:content;min-height:3.15em}
 .title textarea:hover,.title textarea:focus-visible{border-color:#aac4b5;background:white;outline-color:var(--green)}
@@ -104,3 +104,11 @@
  .locations label{min-height:34px}
 }
 @media(max-width:700px){.toolbar{top:70px}.dialog{padding:16px}}
+
+@container(max-width:445px){
+ .row{grid-template-columns:18px minmax(0,1fr) minmax(108px,40%);grid-template-areas:"check title title" "format format format" "photos photos cost" "photos photos places";gap:9px 10px}
+ .price{grid-area:cost;width:100%}.locations{grid-area:places;width:100%}
+ .photos{align-self:center;max-width:155px}.photos img{height:92px}
+ .title textarea{min-height:3.15em}
+ .formats button{padding-inline:3px}
+}

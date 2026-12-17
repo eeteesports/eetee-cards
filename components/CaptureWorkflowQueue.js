@@ -79,7 +79,7 @@ function Batch({batch}) {
      {voiceOpen&&<Transcript sid={batch.id}/>}
      <dl className={styles.metrics}>{counts.map(([label,count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
      <div className={styles.actions}>
-      {batch.processing > 0 && <span>{batch.processing} still processing</span>}
+      {batch.processing > 0 && <span>{batch.processing} still processing{batch.pricing?' · '+batch.pricing+' checking prices':''}</span>}
       {batch.ready > 0 && <Link href={'/admin/ready?' + query}>{batch.ready} ready for review{batch.withoutPrice > 0 ? ' · ' + batch.withoutPrice + ' need a price' : ''}</Link>}
       {batch.listed > 0 && <span>{batch.listed} listed</span>}
       {batch.flagged > 0 && <Link href={'/admin/flagged?' + query}>{batch.flagged} flagged</Link>}

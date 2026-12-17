@@ -44,7 +44,7 @@ test('Flags → Ready → Inventory, storefront or eBay preserves title, scope a
  }
  t.after(()=>{hooks.deregister();global.fetch=original;rmSync(tmp,{recursive:true,force:true})})
  const {getTurso}=await import('../lib/db.js')
- const {ebayQueue}=await import('../lib/ebayQueue.js')
+ const {ebayQueue,priceCorrectedCaptures}=await import('../lib/ebayQueue.js')
  const {loadListing,decideListing,saveListing,verifyListing,publishListing}=await import('../lib/listingStore.js')
  const {shopCatalog,reserveStorefront}=await import('../lib/storefrontOrders.js')
  const {mergeActive,decisions,readyProducts}=await import('../lib/readyDecisions.mjs')
@@ -74,10 +74,29 @@ test('Flags → Ready → Inventory, storefront or eBay preserves title, scope a
   await db.execute({sql:'INSERT INTO capture_review_copies VALUES(?,?)',args:[copyId,JSON.stringify(r)]})
   for(const side of ['front','back'])await db.execute({sql:"INSERT INTO inventory_lookup_images VALUES('web',?,?,?,?)",args:[copyId,side,sha(jpeg),jpeg.toString('base64')]})
  }
+ const first=await ebayQueue()
+ assert.deepEqual(first.pricing.map(c=>c.id),[ids.price])
+ assert.equal(first.cards.some(c=>c.id===ids.price),false)
+ let lookups=0
+ const empty=async()=>{lookups++;return {items:[],dataType:'none'}}
+ assert.equal(await priceCorrectedCaptures(db,empty),1)
+ assert.equal(await priceCorrectedCaptures(db,empty),0)
+ assert.equal(lookups,1)
  const before=await ebayQueue()
  assert.equal(before.cards.length,8)
  assert.deepEqual(before.flagged.map(c=>c.id).sort(),[ids.flag,ids.old].sort())
  assert.equal(before.cards.find(c=>c.id===ids.price).price,null)
+ const unpriced=await editableCard(ids.price)
+ await saveEditedCard(ids.price,{metadata:{...unpriced.metadata,parallel:'Blue'},changedFields:['parallel'],revision:unpriced.revision})
+ assert.deepEqual((await ebayQueue()).pricing.map(c=>c.id),[ids.price])
+ const researched=await priceCorrectedCaptures(db,async (player,year,set,brand,parallel)=>{
+   assert.equal(parallel,'Blue')
+   return {items:[5,5.49,6].map((price,i)=>({title:'2025 Topps Chrome Blue Test price #23 Auto Relic /25',price,url:'https://www.ebay.com/itm/'+i,source:'active'}))}
+ })
+ assert.equal(researched,1)
+ const priced=(await ebayQueue()).cards.find(c=>c.id===ids.price)
+ assert.equal(priced.price,5.49)
+ assert.match(priced.priceBasis,/3 active asking prices/)
  assert.ok(before.cards.every(c=>c.title.length<=80&&c.memorabilia&&c.autograph))
  const old=await editableCard(ids.flag)
  await saveEditedCard(ids.flag,{metadata:old.metadata,changedFields:['parallel'],revision:old.revision})

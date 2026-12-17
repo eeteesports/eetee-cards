@@ -5,6 +5,7 @@ import sharp from 'sharp'
 import {checkedTitle,proposedTitle,readyFacts,readyBadges,parallelLabel,readyTitle,initialTerms,auctionInstant,nextAuction,termsError,destination,researchedPrice,draftPrice} from '../lib/readyTerms.mjs'
 import {intakeQuestions,readyChecks,missingScans} from '../lib/readyChecks.mjs'
 import {initialListing,validateListing,listingXml} from '../lib/listingDraft.mjs'
+import {matchingPrice,priceKey} from '../lib/readyPricing.mjs'
 import {quoteCart} from '../lib/storefrontCart.mjs'
 import {listingState} from '../lib/inventoryLookup.mjs'
 
@@ -99,4 +100,19 @@ test('current unresolved intake questions follow a copy until answered',()=>{
  assert.deepEqual(intakeQuestions(c,{},open),['parallel','rookie'])
  assert.deepEqual(intakeQuestions(c,{parallel:'',rookie:false},open),[])
  assert.deepEqual(intakeQuestions({...c,number:'24'},{},open),[])
+})
+
+test('fresh research keeps sold, active, date, finish, grade, serial and outlier evidence separate',()=>{
+ const now=Date.parse('2026-12-17'),title=readyTitle(card)
+ const sold=[5,7].map((price,i)=>({source:'sold',price,title,date:'2026-12-15',url:'https://www.ebay.com/itm/'+i}))
+ assert.equal(matchingPrice(card,sold,now).ask,5.99)
+ assert.equal(matchingPrice(card,sold,now+100*86400000),null)
+ assert.equal(matchingPrice(card,[sold[0],sold[0]],now),null)
+ assert.equal(matchingPrice(card,sold.map(item=>({...item,source:'active'})),now),null)
+ assert.equal(matchingPrice(card,[sold[0],{...sold[1],price:700}],now),null)
+ for(const extra of [' Blue',' PSA 10',' Auto',' Lot',' /25',' Patch']){
+  assert.equal(matchingPrice(card,[sold[0],{...sold[1],title:title+extra}],now),null)
+ }
+ assert.notEqual(priceKey(card),priceKey({...card,parallel:'Refractor'}))
+ assert.equal(priceKey(card),priceKey({...card,title:'COLOR MATCH',price:18}))
 })
