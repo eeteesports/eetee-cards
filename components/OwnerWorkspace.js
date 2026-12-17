@@ -11,7 +11,7 @@ const workflow=[
  ['/admin/ready','✓','Ready'],
  ['/admin/active','↗','Active']
 ]
-const management=[['/admin/sales','▤','Sales'],['/admin/inventory','▦','Inventory'],['/admin/bundles','▥','Bundles'],['/admin/analytics','◷','Analytics'],['/admin/collecting','◇','Collecting'],['/admin/buying','⌕','Buying Tools']]
+const management=[['/admin/sales','▤','Sales'],['/admin/inventory','▦','Inventory'],['/admin/bundles','▥','Bundles'],['/admin/analytics','◷','Analytics'],['/admin/collecting','◇','Collecting'],['/admin/buying','⌕','Buying Tools'],['/admin/health','◉','System Health']]
 const modules=[...workflow,...management]
 function modulePath(path){
  if(path==='/admin/scan')return '/admin/capture'
@@ -47,7 +47,7 @@ function useQueueCounts(owner,pathname) {
    }
   }
   refresh()
-  const poll=setInterval(refresh,45000)
+  const poll=setInterval(refresh,180000)
   document.addEventListener('visibilitychange',refresh)
   window.addEventListener('eetee-workflow-updated',update)
   window.addEventListener('eetee-card-updated',update)

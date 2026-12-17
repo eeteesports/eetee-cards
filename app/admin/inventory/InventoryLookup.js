@@ -48,19 +48,33 @@ export default function InventoryLookup({scope='inventory'}){
   finally{setSaving(false)}
  }
 
- const refresh=useCallback(async()=>{
+ const loadedRevision=useRef(null)
+ const refresh=useCallback(async(checkOnly=false)=>{
   if(inFlight.current)return;inFlight.current=true;setLoading(true)
   try{
    async function fetchPage(offset){const r=await fetch('/api/admin/inventory?offset='+offset,{cache:'no-store'});if(r.status===401){window.location.assign('/login?callbackUrl=%2Fadmin%2Finventory');throw Error('Sign in to continue.')}const d=await r.json();if(!r.ok)throw Error(d.error);return d}
+   async function marker(){
+    const r=await fetch('/api/admin/inventory?check=1',{cache:'no-store'})
+    if(!r.ok)return null
+    return r.json()
+   }
+   if(checkOnly===true && loadedRevision.current!=null){
+    const state=await marker()
+    if(state && state.revision===loadedRevision.current){
+     setData(old=>({...old,syncedAt:state.syncedAt}));setError('');return
+    }
+   }
    for(let attempt=0;attempt<2;attempt++){
     const first=await fetchPage(0),all=[...first.records];let changed=false
-    for(let offset=1000;offset<(first.total||0);offset+=1000){const d=await fetchPage(offset);if(d.syncedAt!==first.syncedAt){changed=true;break}all.push(...d.records)}
+    for(let offset=1000;offset<(first.total||0);offset+=1000){const d=await fetchPage(offset);if(first.revision==null?d.syncedAt!==first.syncedAt:d.revision!==first.revision){changed=true;break}all.push(...d.records)}
+    if(first.revision!=null && (await marker())?.revision!==first.revision)changed=true
     if(changed){if(attempt===0)continue;throw Error('Inventory changed while loading. Refresh to get the newest snapshot.')}
+    loadedRevision.current=first.revision
     all.sort((a,b)=>String(b.created).localeCompare(String(a.created))||a.id.localeCompare(b.id));setData({...first,records:all.filter(c=>scope==='pc'?isPersonalCollection(c):!isPersonalCollection(c)).map(c=>savedDepartures.current.has(c.key)?applyDeparture(c,savedDepartures.current.get(c.key)):c)});setError(first.error||'');break
    }
   }catch(e){setError(e.message||'Refresh failed. Showing the last loaded inventory.')}finally{inFlight.current=false;setLoading(false)}
  },[scope])
- useEffect(()=>{refresh();const tick=()=>{if(!document.hidden)refresh()};const timer=setInterval(tick,60000);window.addEventListener('focus',tick);return()=>{clearInterval(timer);window.removeEventListener('focus',tick)}},[refresh])
+ useEffect(()=>{refresh();const tick=()=>{if(!document.hidden)refresh(true)};const timer=setInterval(tick,60000);window.addEventListener('focus',tick);return()=>{clearInterval(timer);window.removeEventListener('focus',tick)}},[refresh])
  useEffect(()=>{const params=new URLSearchParams(window.location.search);setQuery(params.get('q')||'');setBatch(params.get('batch')||'');if(params.get('copy'))setQuery(params.get('copy'))},[])
  const indexed=useMemo(()=>data.records.map(c=>({...c,search:searchText(c)})),[data.records])
  const sets=useMemo(()=>[...new Set(data.records.map(c=>[c.brand,c.set].filter(Boolean).join(' ')).filter(Boolean))].sort(),[data.records])

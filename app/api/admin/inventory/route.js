@@ -1,3 +1,4 @@
+import {activity} from '@/lib/capacity.mjs'
 import {getServerSession} from 'next-auth'
 import {authOptions} from '@/lib/auth'
 import {inventoryLookup,privateHeaders} from '@/lib/inventoryLookupStore'
@@ -10,7 +11,15 @@ const bundleCopies = new Set(teams.bundles.flatMap(bundle => bundle.cards.map(ca
 export const dynamic='force-dynamic'
 export async function GET(request){
  if(!await getServerSession(authOptions))return Response.json({error:'Owner login required.'},{status:401,headers:privateHeaders})
- try{const p=new URL(request.url).searchParams;const offset=Math.max(0,Math.min(1000000,Number.parseInt(p.get('offset')||'0')||0));return Response.json(await inventoryLookup({offset,limit:1000}),{headers:privateHeaders})}
+ try{const p=new URL(request.url).searchParams;const db=getTurso()
+ if(p.get('check')==='1'){
+  const version=await activity(db)
+  const latest=await db.execute('SELECT MAX(synced_at) AS at FROM inventory_lookup_sync')
+  return Response.json({revision:version?.inventory??null,syncedAt:latest.rows[0]?.at??null},{headers:privateHeaders})
+ }
+ const offset=Math.max(0,Math.min(1000000,Number.parseInt(p.get('offset')||'0')||0));const version=await activity(db)
+ const page=await inventoryLookup({offset,limit:1000})
+ return Response.json({...page,revision:version?.inventory??null},{headers:privateHeaders})}
  catch{return Response.json({error:'Inventory could not load. Refresh to try again.'},{status:503,headers:privateHeaders})}
 }
 
