@@ -57,15 +57,18 @@ async function inventoryForTeam() {
   const missing = inventory.singles.filter(c => c.thumbnail)
   if (missing.length) {
     const images = await db.execute({
-      sql:`SELECT i.copy_id,coalesce(v.output_bytes,i.data) AS data,v.id AS corrected
+      sql:`SELECT i.copy_id,i.side,coalesce(v.output_bytes,i.data) AS data,v.id AS corrected
         FROM inventory_lookup_images i JOIN inventory_lookup_copies c USING(source_id,copy_id)
-        LEFT JOIN storefront_image_current f ON f.image_key=json_extract(c.data,'$.publicId')||':front'
+        LEFT JOIN storefront_image_current f ON f.image_key=json_extract(c.data,'$.publicId')||':'||i.side
         LEFT JOIN storefront_image_versions v ON v.id=f.revision_id
-        WHERE i.side='front' AND (i.source_id,i.copy_id) IN (VALUES ${missing.map(() => '(?,?)').join(',')})`,
+        WHERE i.side IN ('front','back') AND (i.source_id,i.copy_id) IN (VALUES ${missing.map(() => '(?,?)').join(',')})`,
       args:missing.flatMap(c => c.thumbnail),
     })
-    const fronts = new Map(images.rows.map(r => [r.copy_id,'data:image/'+(r.corrected?'webp':'jpeg')+';base64,'+r.data]))
-    for (const card of missing) card.front = fronts.get(card.thumbnail[1])
+    const photos = new Map(images.rows.map(r => [r.copy_id+':'+r.side,'data:image/'+(r.corrected?'webp':'jpeg')+';base64,'+r.data]))
+    for (const card of missing) {
+      card.front = photos.get(card.thumbnail[1]+':front')
+      card.back = photos.get(card.thumbnail[1]+':back')
+    }
   }
   return {...inventory,marketplaceUnavailable:!listings}
 }
