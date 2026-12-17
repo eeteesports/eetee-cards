@@ -168,11 +168,12 @@ function ReadyRow({item,terms,selected,disabled,update,toggle,open,error}) {
     <span>Proposed eBay listing title <b data-limit={terms.title.length===80}>{terms.title.length}/80</b></span>
     <textarea aria-label={'Proposed eBay listing title for '+item.player} maxLength={80} rows={2} disabled={disabled}
      value={terms.title} onKeyDown={e=>{if(e.key==='Enter')e.preventDefault()}}
-     onChange={e=>update({title:e.target.value.replace(/[\r\n]+/g,' ')})}/>
+     onChange={e=>update({title:e.target.value.replace(/[\r\n]+/g,' ').slice(0,80)})}/>
    </label>
    <div className={styles.badges}>{item.badges.map(b=><span key={b.label} title={b.title} data-badge={b.label}>{b.label}{b.detail?' '+b.detail:''}</span>)}</div>
    {finish&&<div className={styles.parallel}><span>Parallel</span> {finish}</div>}
    {item.priceBasis&&<div className={styles.basis}>{money(item.suggestedPrice)} suggested · {item.priceBasis}</div>}
+   {fixed&&!terms.bin&&item.priceNote&&<small>{item.priceNote}</small>}
    {item.listingTerms&&<small>Saved draft</small>}
   </div>
   <div className={styles.decision}>
@@ -209,6 +210,7 @@ function ReadyRow({item,terms,selected,disabled,update,toggle,open,error}) {
 
 export default function EbayReviewQueue({query}) {
  const [cards,setCards]=useState([])
+ const [pricing,setPricing]=useState([])
  const [loading,setLoading]=useState(true)
  const [search,setSearch]=useState(query.q)
  const [batch,setBatch]=useState(query.batch)
@@ -229,6 +231,7 @@ export default function EbayReviewQueue({query}) {
   try{
    const response=await request('/api/admin/ebay-queue')
    if(index!==fetchNumber.current)return
+   setPricing(response.pricing||[])
    const records=response.cards.filter(c=>toList(c)&&!c.externalListing&&!c.checks)
    const recovered={}
    try{
@@ -258,6 +261,7 @@ export default function EbayReviewQueue({query}) {
  const shown=scoped.filter(c=>current(c)&&matches(c.search,search))
  const defaults=useMemo(()=>new Map(cards.map(c=>[c.id,initialTerms(c)])),[cards])
  const terms=c=>({...defaults.get(c.id),...edits[c.id]})
+ const pending=pricing.filter(c=>!batch||batch===c.batchId).length
  const chosen=shown.filter(c=>selected[c.id])
  const eligible=shown.filter(c=>!termsError(terms(c)))
  const disabled=busy||!!verified.length||!!loadError||loading
@@ -338,6 +342,7 @@ export default function EbayReviewQueue({query}) {
    </div>
    <button className={styles.primary} disabled={disabled||!chosen.length||!!invalid} onClick={review}>Review decisions{chosen.length?' ('+chosen.length+')':''}</button>
   </div>
+  {pending>0&&<p className={styles.notice}>{pending} {pending===1?'card is':'cards are'} still in Processing for price research. Refresh to see completed checks.</p>}
   {message&&<p role="status" className={styles.notice}>{message}</p>}
   {!loading&&!shown.length&&!loadError&&<p className={styles.empty}>{cards.length?'No cards match these filters.':'No cards waiting for a listing decision.'}</p>}
   {!!shown.length&&<section className={styles.list} aria-label="Cards awaiting decisions">
