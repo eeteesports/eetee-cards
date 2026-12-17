@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto'
 import { prepareSpeech } from '@/lib/captureSpeech.mjs'
+import { priceCorrectedCaptures } from '@/lib/ebayQueue'
 import { getTurso } from '@/lib/db'
 import { captureStore } from '@/lib/captureStore.mjs'
 import { expireCapturePreparationLeases, prepareNextCapture } from '@/lib/capturePreparation.mjs'
@@ -39,6 +40,10 @@ export async function GET(request) {
     if (Date.now() < deadline - 15000) {
       const reviewed = await Promise.all(Array.from({length:3},()=>recognizeNextCapture(db)))
       for (const status of reviewed) results[status]=(results[status]||0)+1
+    }
+    if (Date.now() < deadline + 10000) {
+      try { results.priceChecks = await priceCorrectedCaptures(db) }
+      catch (err) { console.error('Corrected capture pricing will retry', err.name) }
     }
     return Response.json({ queued, results }, { headers })
   } catch (error) {
