@@ -1,3 +1,5 @@
+import {decisions,readyProducts,mergeActive} from '@/lib/readyDecisions.mjs'
+import {getTurso} from '@/lib/db'
 import {getServerSession} from 'next-auth'
 import {authOptions} from '@/lib/auth'
 import {activeSellerListings} from '@/lib/listingEbay'
@@ -8,8 +10,13 @@ const headers = {'Cache-Control':'private, no-store'}
 export async function GET() {
  if (!await getServerSession(authOptions)) return Response.json({error:'Sign in to view active listings.'},{status:401,headers})
  try {
-  return Response.json(await activeSellerListings(), {headers})
+  const db=getTurso()
+  const [seller,products]=await Promise.all([
+   activeSellerListings({includeScheduled:true,fresh:true}).catch(()=>null),
+   decisions(db).then(choices=>readyProducts(db,choices)),
+  ])
+  return Response.json(mergeActive(seller||{listings:[],loadedAt:Date.now(),ebayUnavailable:true},products), {headers})
  } catch {
-  return Response.json({error:'Could not load active listings from eBay. Try refreshing or open Seller Hub.'},{status:503,headers})
+  return Response.json({error:'Could not load Active. Try refreshing.'},{status:503,headers})
  }
 }
