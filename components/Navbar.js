@@ -1,4 +1,5 @@
 'use client'
+import {isNflPath} from '@/lib/nflTeams.mjs'
 import { useState, useRef, useEffect } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
@@ -35,7 +36,7 @@ export default function Navbar() {
   if (
     pathname.startsWith('/admin') || pathname === '/login' || pathname === '/' || pathname === '/bins' || pathname === '/cards' || pathname === '/team-sets' || pathname === '/shop' ||
     pathname === '/cart' || pathname.startsWith('/team/') || pathname.startsWith('/order/') ||
-    pathname === '/privacy' || pathname === '/marketplace' || pathname === '/49ers' || pathname === '/bears'
+    pathname === '/privacy' || pathname === '/marketplace' || isNflPath(pathname)
   ) return null
 
   if (isAdmin) return null

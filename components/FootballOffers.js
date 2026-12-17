@@ -16,6 +16,7 @@ const loadListings = unstable_cache(async () => {
 
 async function inventoryForTeam(team) {
   const db = getTurso()
+  const members = teams.bundles.filter(b => b.team === team).flatMap(b => b.cards.map(c=>c.id))
   const [copies,locks,evidence,listings] = await Promise.all([
     db.execute({sql:`SELECT c.source_id,c.copy_id,c.data,e.data AS edits,d.status,d.data AS draft,
       json_extract(d.result,'$.itemId') AS item_id,f.revision_id,
@@ -25,7 +26,11 @@ async function inventoryForTeam(team) {
       LEFT JOIN storefront_card_edits e ON e.card_id=json_extract(c.data,'$.publicId')
       LEFT JOIN marketplace_listing_drafts d ON d.card_id=json_extract(c.data,'$.publicId') AND d.marketplace='ebay'
       LEFT JOIN storefront_image_current f ON f.image_key=json_extract(c.data,'$.publicId')||':front'
-      WHERE coalesce(json_extract(e.data,'$.teams'),json_extract(c.data,'$.teams')) LIKE ?`,args:['%'+team.split(' ').at(-1)+'%']}),
+      WHERE coalesce(json_extract(e.data,'$.teams'),json_extract(c.data,'$.teams')) LIKE ?
+        OR json_extract(c.data,'$.publicId') IN (SELECT value FROM json_each(?))
+        OR coalesce(json_extract(e.data,'$.teams'),json_extract(c.data,'$.teams')) LIKE ?`,
+      args:['%'+team.split(' ').at(-1)+'%',JSON.stringify(members),
+        team==='Washington Commanders' ? '%Washington%' : team==='Tennessee Titans' ? '%Oilers%' : '']}),
     db.execute('SELECT copy_id,status FROM storefront_copy_locks'),
     readCopyEvidence(db),
     loadListings().catch(error => {
@@ -47,7 +52,7 @@ async function inventoryForTeam(team) {
     reviews:new Map(capture.rows.map(r => [r.copy_id,r])),
   })
   // Only expose public-sized previews for eligible copies. Keep private listing scans and notes off the page.
-  const missing = inventory.singles.filter(c => c.thumbnail)
+  const missing = [...inventory.singles,...inventory.offerOnly].filter(c => c.thumbnail)
   if (missing.length) {
     const images = await db.execute({
       sql:`SELECT i.copy_id,i.side,coalesce(v.output_bytes,i.data) AS data,v.id AS corrected

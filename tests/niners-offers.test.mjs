@@ -47,3 +47,44 @@ test('Lot four has forty exclusive copies with both photos',()=>{
     for(const side of ['front','back']) assert.equal(card[side],'/team-bundles/'+card.id+'-'+side+'.webp')
   }
 })
+
+import {nfl,teamSlug,teamLogo,isNflPath} from '../lib/nflTeams.mjs'
+import {existsSync} from 'node:fs'
+
+test('All 32 NFL pages map to the correct team and logo',()=>{
+  const data = JSON.parse(readFileSync(new URL('../data/team-bundles.json',import.meta.url)))
+  assert.equal(nfl.size,32)
+  for(const name of data.teams){
+    assert.equal(nfl.get(teamSlug(name)).name,name)
+    assert.ok(isNflPath('/'+teamSlug(name)))
+    assert.ok(existsSync(new URL('../public'+teamLogo(name),import.meta.url)))
+  }
+  for(const path of ['/shop','/bears-cards','/constructor','/api']) assert.ok(!isNflPath(path))
+})
+test('Use franchise history while keeping other sports and expired lots out',()=>{
+  const team='Los Angeles Chargers',id='los-angeles-chargers-01'
+  const opts={team,bundles:[{id,team,price:20,cards:[{id:'a',player:'Dan Fouts'}]}]}
+  const rows=[row('a',{teams:['San Diego Chargers']}),row('b',{teams:['San Diego Chargers'],askingPrice:5})]
+  assert.equal(select(rows,opts).bundles.length,0)
+  const live=select(rows,{...opts,listings:[{...active,sku:'ET-TL-'+id}]})
+  assert.equal(live.bundles.length,1)
+  assert.equal(live.singles[0].id,'b')
+  const other=select([row('c',{teams:['St. Louis Cardinals'],sport:'Baseball',askingPrice:9})],
+    {team:'Arizona Cardinals',listings:[{...active,format:'Auction',title:'St. Louis Cardinals baseball'}]})
+  assert.deepEqual(other.singles,[])
+  assert.deepEqual(other.auctions,[])
+})
+test('An identical scan stays in the lot while an independently scanned copy can appear separately',()=>{
+  const team='Chicago Bears',id='chicago-bears-01',member='83252079f86dfec5'
+  const copy={player:'Rome Odunze',number:'32',teams:[team],askingPrice:4}
+  const live=select([row(member,copy),row('second-copy',copy)],{team,
+    bundles:[{team,id,cards:[{id:member,player:copy.player}]}],
+    listings:[{...active,sku:'ET-TL-'+id},{...active,id:'920164375238',sku:'ET-scan-'+member}]})
+  assert.equal(live.bundles[0].cards[0].id,member)
+  assert.deepEqual(live.singles.map(c=>c.id),['second-copy'])
+})
+test('Show a multi-quantity listing once, only while active',()=>{
+  const team='Las Vegas Raiders',listings=[{...active,id:'920156604277',sku:'ET-G-test',title:'Jack Bech'}]
+  assert.equal(select([],{team,listings}).singles.length,1)
+  assert.equal(select([],{team}).singles.length,0)
+})
