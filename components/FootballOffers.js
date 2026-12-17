@@ -1,3 +1,4 @@
+import {decisions} from '@/lib/readyDecisions.mjs'
 import {unstable_cache} from 'next/cache'
 import {getTurso} from '@/lib/db'
 import {activeSellerListings} from '@/lib/listingEbay'
@@ -17,7 +18,7 @@ const loadListings = unstable_cache(async () => {
 async function inventoryForTeam(team) {
   const db = getTurso()
   const members = teams.bundles.filter(b => b.team === team).flatMap(b => b.cards.map(c=>c.id))
-  const [copies,locks,evidence,listings] = await Promise.all([
+  const [copies,locks,evidence,listings,choices] = await Promise.all([
     db.execute({sql:`SELECT c.source_id,c.copy_id,c.data,e.data AS edits,d.status,d.data AS draft,
       json_extract(d.result,'$.itemId') AS item_id,f.revision_id,
       EXISTS (SELECT 1 FROM storefront_image_reviews r WHERE r.card_id=json_extract(c.data,'$.publicId')
@@ -37,6 +38,7 @@ async function inventoryForTeam(team) {
       console.error('NFL seller inventory unavailable',error.code || error.name)
       return null
     }),
+    decisions(db),
   ])
   const ids = JSON.stringify(copies.rows.map(row => row.copy_id))
   const capture = await db.execute({
@@ -47,7 +49,7 @@ async function inventoryForTeam(team) {
     args:[ids,ids],
   })
   const inventory = selectOffers({
-    team,rows:copies.rows,catalog:catalog.cards,bundles:teams.bundles,reservations,listings:listings || [],
+    team,rows:copies.rows,choices,catalog:catalog.cards,bundles:teams.bundles,reservations,listings:listings || [],
     locks:new Map(locks.rows.map(r => [r.copy_id,r.status])),evidence:evidence.current,
     reviews:new Map(capture.rows.map(r => [r.copy_id,r])),
   })

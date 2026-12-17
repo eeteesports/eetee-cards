@@ -44,7 +44,7 @@ function Parallel({values,change}) {
  </div>
 }
 
-function Field({name,values,change}) {
+export function Field({name,values,change}) {
  if(name==='parallel')return <Parallel values={values} change={change}/>
  const props={value:values[name],onChange:e=>change(name,e.target.value)}
  if(isFrozenFractor(values.parallel)) {
@@ -72,11 +72,11 @@ export function Photos({item,current=false}) {
  const dialog=useRef(null)
  const [side,setSide]=useState(null)
  const [zoom,setZoom]=useState(false)
- const url=key=>current
+ const url=key=>item.action==='identification'?item[key]:current
   ? '/api/admin/cards/'+encodeURIComponent(item.cardId)+'/image?'+new URLSearchParams({side:key,v:item.revision})
   : '/api/admin/capture/image?'+new URLSearchParams({id:item[key]})
  const preview=side=>item.source ? '/api/admin/inventory/image?'+new URLSearchParams({source:item.source,id:item.copyId,side,v:item.revision}) : url(side)
- const sides=['front','back'].filter(key=>current||item[key])
+ const sides=['front','back'].filter(key=>item.action==='identification'?item[key]:current||item[key])
  const alt=key=>key+' of '+(item.player||item.label||'unidentified card')
  function show(key) {
   setZoom(false);setSide(key)

@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import {useEffect,useState} from 'react'
+import IdentificationCheck from './IdentificationCheck'
 import FlagReview,{Photos} from './FlagReview'
 import {flaggedCount} from '../lib/workflowCounts.mjs'
 import {localGet} from '../lib/captureLocal.mjs'
@@ -116,6 +117,7 @@ function Correction({item,refresh,onResolved}) {
   }catch(err){setError(err.message||'Save failed. Please retry.')}
   finally{setBusy(false)}
  }
+ if(action==='identification')return <IdentificationCheck item={item} refresh={refresh}/>
  const links=<div className={styles.actions}>
   <button type="button" disabled={busy} onClick={openEditor}>{action==='crop-reviewed'?'Edit photos':'Open exact card'}</button>
   <Link href={item.href} target={separate?'_blank':undefined} rel={separate?'noreferrer':undefined}>{item.hrefLabel || 'Open request history'}</Link>
@@ -154,8 +156,8 @@ export default function CaptureWorkflowQueue({mode, batch = ''}) {
  const [notice,setNotice]=useState('')
  const remaining=data?.issues.filter(item=>!item.revision||saved[item.copyId]!==item.revision)
  const issues = remaining?.filter(item => !batch || item.batchId === batch)
- const corrections=data?.corrections.filter(item=>!item.revision||saved[item.key]!==item.revision)
- const count=remaining && flaggedCount(remaining,corrections)
+ const corrections=data?.corrections.filter(item=>(!batch||item.batchId===batch)&&(!item.revision||saved[item.key]!==item.revision))
+ const count=issues && flaggedCount(issues,corrections)
  useEffect(()=>{
   if(!flagged || batch || count==null)return
   window.dispatchEvent(new CustomEvent('eetee-workflow-updated',{detail:{counts:{flagged:count},refresh:false}}))
@@ -191,12 +193,12 @@ export default function CaptureWorkflowQueue({mode, batch = ''}) {
    {flagged && <>
     {batch && <Link className={styles.inlineAction} href="/admin/flagged">Show flags from all batches</Link>}
     {notice && <div role="status" className={styles.saved}>{notice}</div>}
-    {issues && <p className={styles.total}>{batch?issues.length:count} {(batch?issues.length:count)===1?'card':'cards'} to review{batch?' in this batch':''}</p>}
+    {issues && <p className={styles.total}>{count} {(count)===1?'card':'cards'} to review{batch?' in this batch':''}</p>}
     <div className={styles.rows}>{issues?.map(item => <FlagReview key={item.copyId} item={item} onSaved={onSaved} refresh={refresh}/>)}</div>
-    {!batch && corrections?.length > 0 && <section className={styles.rows} aria-label="Other cards requiring review">
+    {corrections?.length > 0 && <section className={styles.rows} aria-label="Other cards requiring review">
      {corrections.map(item => <Correction key={item.key+':'+item.revision} item={item} refresh={refresh} onResolved={onResolved}/>)}
     </section>}
-    {issues?.length === 0 && (batch || corrections?.length===0) && <p className={styles.panel}>No flags {batch ? 'in this batch' : 'to review'}.</p>}
+    {issues?.length === 0 && corrections?.length===0 && <p className={styles.panel}>No flags {batch ? 'in this batch' : 'to review'}.</p>}
     <nav aria-label="Correction tools" className={styles.tools}>
      <Link href="/admin/card-tasks">Fix requests</Link>
      <Link href="/admin/image-reviews">Image review</Link>

@@ -1,3 +1,4 @@
+import {decisions} from '@/lib/readyDecisions.mjs'
 import sharp from 'sharp'
 import PublicShop from '@/components/PublicShop'
 import {isPersonalCollection} from '@/lib/collectionScope.mjs'
@@ -46,6 +47,7 @@ async function RecentlyAdded({cards}) {
   let highlights
   try {
     const db = getTurso()
+    const choices=await decisions(db)
     const catalog = new Map(cards.map(card => [card.id, card]))
     const result = await db.execute({
       sql: `SELECT c.source_id, c.copy_id, c.data, e.data AS edits,
@@ -61,7 +63,7 @@ async function RecentlyAdded({cards}) {
     })
     const candidates = result.rows.flatMap(row => {
       const copy = JSON.parse(row.data)
-      if (!copy.publicId) return []
+      if (!copy.publicId || choices.has(copy.publicId) && !catalog.has(copy.publicId)) return []
       const listed = catalog.get(copy.publicId)
       const facts = {...copy, ...listed, ...(row.edits ? JSON.parse(row.edits) : {})}
       const disposition = String(facts.disposition || facts.sellingDisposition || facts.selling_disposition || '').toLowerCase()
