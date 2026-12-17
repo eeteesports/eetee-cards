@@ -1,6 +1,7 @@
 'use client'
 
-import {useState} from 'react'
+import {useEffect,useState} from 'react'
+import {prepareScan,uploadScan} from '../lib/scanUpload.mjs'
 import {Field,Photos} from './FlagReview'
 import {flags,isBase} from '../lib/flagFields.mjs'
 import {readyTitle} from '../lib/readyTerms.mjs'
@@ -54,6 +55,41 @@ function Condition({item,run,busy}) {
  </>
 }
 
+function ScanField({item,side,run,clearError}) {
+ const [file,setFile]=useState(null)
+ const [scan,setScan]=useState(null)
+ const [problem,setProblem]=useState('')
+ useEffect(()=>{
+  if(!file)return
+  let cancelled=false,url
+  prepareScan(file).then(prepared=>{
+   if(cancelled)return
+   url=URL.createObjectURL(prepared.blob)
+   setScan({...prepared,url})
+  }).catch(e=>{if(!cancelled)setProblem(e.message)})
+  return ()=>{
+   cancelled=true
+   if(url)URL.revokeObjectURL(url)
+  }
+ },[file])
+ function select(event) {
+  clearError('')
+  setProblem('')
+  setScan(null)
+  setFile(event.target.files[0]||null)
+ }
+ return <div className={styles.scanField}>
+  {scan&&<Photos item={{action:'identification',player:'new photo',[side]:scan.url}} current/>}
+  <div>
+   <label>Larger {side} scan <input type="file" accept="image/jpeg,.jpeg,.jpg" onChange={select}/></label>
+   {problem?<p role="alert" className={styles.error}>{problem}</p>:file&&<p className={styles.note} role="status">
+    {scan?scan.width+' × '+scan.height+' · '+(scan.blob.size/1e6).toFixed(2)+' MB':'Preparing '+side+'…'}
+   </p>}
+   <button type="button" className={styles.save} disabled={!scan} onClick={()=>run(()=>uploadScan(item,side,scan.blob))}>Save {side} scan</button>
+  </div>
+ </div>
+}
+
 export default function IdentificationCheck({item,refresh}) {
  const [values,setValues]=useState(()=>({
   ...item,teams:item.teams?.join(' / ')||'',
@@ -61,7 +97,6 @@ export default function IdentificationCheck({item,refresh}) {
  }))
  const [busy,setBusy]=useState(false)
  const [error,setError]=useState('')
- const [files,setFiles]=useState({})
  const {fields,small,condition,missing}=item.checks
  async function run(work,reload=true) {
   if(busy)return
@@ -91,15 +126,10 @@ export default function IdentificationCheck({item,refresh}) {
   const result=await api(url,'PATCH',{metadata,revision:item.revision,changedFields:fields})
   if(result.card?.id!==item.id)throw Error('Could not verify this change. Refresh to check the card.')
  }
- async function attach(side) {
-  const response=await fetch(item[side],{method:'POST',headers:{'Content-Type':'image/jpeg'},body:files[side]})
-  const result=await response.json()
-  if(!response.ok||result.cardId!==item.id||result.side!==side||!result.scan)
-   throw Error(result.error||'Could not verify this scan.')
- }
  return <article className={styles.panel+' '+styles.issue}>
   <Photos item={item} current/>
   <div className={styles.cardSummary}><h2>{readyTitle(item)}</h2><p>{item.batch}</p>
+   {!!small.length&&item.copyId&&<p>Copy {item.copyId}</p>}
    <button type="button" onClick={()=>window.dispatchEvent(new CustomEvent('eetee-open-fix-card',{detail:{cardId:item.id,side:'front',onSaved:refresh}}))}>Edit card</button>
   </div>
   <div className={styles.reviewForm}><fieldset disabled={busy}>
@@ -109,11 +139,8 @@ export default function IdentificationCheck({item,refresh}) {
     <button type="button" className={styles.save} onClick={()=>run(confirm)}>Save details</button>
    </>}
    {missing&&<p>Missing {item.front?'back':'front'} photo. The copy stays out of Ready until both sides are available.</p>}
-   {!!small.length&&<p>Attach a larger matching JPEG for each side below. Minimum 500 pixels on the long edge, up to 3 MB.</p>}
-   {small.map(side=><div key={side} className={styles.actions}>
-    <label>Larger {side} scan <input type="file" accept="image/jpeg" onChange={e=>setFiles({...files,[side]:e.target.files[0]})}/></label>
-    <button type="button" className={styles.save} disabled={!files[side]} onClick={()=>run(()=>attach(side))}>Save {side} scan</button>
-   </div>)}
+   {!!small.length&&<p>Choose a JPEG of this exact copy, at least 500 pixels on the long edge. Large photos resize automatically and location data is removed. Compare each preview before saving.</p>}
+   {small.map(side=><ScanField key={side} item={item} side={side} run={run} clearError={setError}/>)}
    {condition&&!fields.length&&<Condition item={item} run={run} busy={busy}/>}
    {busy&&<p role="status">Working…</p>}
    {error&&<p role="alert" className={styles.error}>{error}</p>}
