@@ -1,0 +1,44 @@
+.photo {
+  display: block;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  cursor: zoom-in;
+  overflow: hidden;
+  border-radius: .4rem;
+}
+.photo:focus-visible {outline: 2px solid #ffe3a1; outline-offset: 2px}
+.viewer {
+  margin: auto;
+  width: min(95vw, 38rem);
+  max-height: 95dvh;
+  border-radius: 1rem;
+  background: #121e35;
+  border: 1px solid #455978;
+  color: white;
+}
+.viewer::backdrop {background: rgba(3,9,20,.89)}
+.stage {perspective: 1050px}
+.turn {position: relative; height: min(62dvh, 44rem); transform-style: preserve-3d}
+.turn[data-back=true] {transform: rotateY(180deg)}
+.turn img {position: absolute; inset: 0; height: 100%; width: 100%; object-fit: contain; backface-visibility: hidden}
+.turn img:nth-child(2) {transform: rotateY(180deg)}
+@media (prefers-reduced-motion: no-preference) {
+  .turn {transition: transform .42s ease-in-out}
+  .viewer[open] {animation: zoom .22s ease-out}
+  .photo {transition: transform .25s ease}
+  .photo:active {transform: scale(.96)}
+}
+@media (hover:hover) and (prefers-reduced-motion: no-preference) {
+  .photo:hover {transform: perspective(700px) rotateY(-7deg) rotateX(3deg) translateY(-3px) scale(1.03)}
+  .photo::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(110deg, transparent 28%, #ffeac841 47%, #fff5 51%, #b9deff30 57%, transparent 72%);
+    transform: translateX(-115%);
+  }
+  .photo:hover::after {transform: translateX(115%); transition: transform .72s ease-out}
+}
+@keyframes zoom {from {opacity:0; transform: scale(.94)} to {opacity:1; transform: scale(1)}}

@@ -35,7 +35,7 @@ export default function Navbar() {
   if (
     pathname.startsWith('/admin') || pathname === '/login' || pathname === '/' || pathname === '/bins' || pathname === '/cards' || pathname === '/team-sets' || pathname === '/shop' ||
     pathname === '/cart' || pathname.startsWith('/team/') || pathname.startsWith('/order/') ||
-    pathname === '/privacy' || pathname === '/marketplace'
+    pathname === '/privacy' || pathname === '/marketplace' || pathname === '/49ers'
   ) return null
 
   if (isAdmin) return null
