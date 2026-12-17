@@ -40,6 +40,13 @@
 .cardSummary p:last-of-type{font-size:12px;margin-top:10px}
 .reviewForm{min-width:0}
 .reviewForm fieldset{min-width:0}
+.scanField{display:flex;align-items:center;gap:12px;padding:14px 0}
+.scanField+.scanField{border-top:1px solid #d5e2db}
+.scanField>div:last-child{min-width:0;display:grid;gap:8px;justify-items:start}
+.scanField label{display:grid;gap:5px;max-width:100%;font-size:14px;font-weight:600;color:#395448}
+.scanField input{min-width:0;width:100%;font-weight:400}
+.scanField .issuePhotos>button img{width:88px;height:120px}
+.scanField .issuePhotos{flex:none}
 .reviewForm legend{font-size:15px;font-weight:650;line-height:1.4;color:#79401e;margin-bottom:10px}
 .inputGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:10px 12px}
 .inputGrid label,.finish{display:grid;align-content:start;min-width:0;gap:5px;color:#395448;font-size:13px;font-weight:600}
