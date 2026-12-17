@@ -34,26 +34,27 @@ function Cards({team, cards, interactive, priced = false, offers = false}) {
   </ul>
 }
 
-function Bundle({bundle, featuredPlayers, lots}) {
+function Bundle({bundle, featuredPlayers, lots, solo}) {
   const {id, title, cents, cards, ebay} = bundle
   const featured = (bundle.featured || featuredPlayers).map(player => cards.find(card => card.player === player && card.front)).filter(Boolean)
   const picks = [...new Set([...featured, ...cards.filter(card => card.front)])].slice(0, 3)
   const amount = cents === null ? 'Ask for price' : price(cents)
-  return <article id={id} className={'scroll-mt-6 rounded-2xl border border-navy-600 bg-navy-800 p-4 '+(lots ? 'border-t-2 border-t-gold-300' : 'sm:p-6')}>
+  return <article id={id} className={'scroll-mt-6 rounded-2xl border border-navy-600 bg-navy-800 p-4 '+(lots ? 'border-t-2 border-t-gold-300 '+(solo?'col-span-full sm:grid sm:grid-cols-2 sm:gap-x-6 sm:items-center':'') : 'sm:p-6')}>
     <div className={lots ? 'flex flex-col items-start gap-3' : 'flex flex-wrap items-start justify-between gap-3'}>
       <div>
         <h3 className="font-display text-xl font-bold">{title}</h3>
         <p className="mt-1 text-navy-100">{cards.length} cards · {amount}</p>
       </div>
+      {solo && <p className="text-navy-100">{featured.map(c => c.player).join(' · ')}</p>}
       <div className="flex flex-wrap items-center gap-3">
         <a className={saleButton} href={ask(title, 'Hi Evan, is the ' + cards.length + '-card ' + title + ' still available?')}>{lots ? 'Ask about lot' : 'Ask about this bundle'}</a>
         {ebay && <a href={ebayLink(ebay)} className="text-sm font-semibold text-royal-200 underline underline-offset-4">eBay</a>}
       </div>
     </div>
-    <div className="mt-4 grid grid-cols-3 gap-2" aria-label="Cards from this bundle">
+    <div className={'mt-4 grid grid-cols-3 gap-2 '+(solo?'sm:mt-0 sm:row-span-2':'')} aria-label="Cards from this bundle">
       {picks.map(card => lots ? <TeamPhoto key={card.id} preview front={card.front} back={card.back} label={card.player+' · '+cardDescription(card)} /> : <img key={card.id} src={card.front} alt={card.player + ' card front'} loading="lazy" className="aspect-[4/5] w-full rounded-lg bg-navy-950 object-contain p-2" />)}
     </div>
-    <details className="mt-4">
+    <details className="mt-4 open:col-span-full">
       <summary className="cursor-pointer py-2 font-semibold text-royal-100">See all {cards.length} cards</summary>
       <div className="mt-3"><Cards interactive={lots} cards={cards} /></div>
     </details>
@@ -64,7 +65,7 @@ export default function TeamOffers({team, nickname, logo, featuredPlayers, inven
   const bundleLabel = lots ? 'Team lots' : 'Team bundles'
   const {singles = [], bundles = [], offerOnly = [], auctions = []} = inventory || {}
   return <div className="min-h-screen bg-navy-950 text-navy-50">
-    <header className={lots ? 'border-b border-gold-300 bg-gradient-to-br from-[#78192c] via-navy-900 to-navy-950' : 'border-b border-navy-600 bg-navy-900'}>
+    <header className={lots ? 'border-b border-gold-300 bg-gradient-to-br via-navy-900 to-navy-950 '+(nickname==='Bears'?'from-[#a13613]':'from-[#78192c]') : 'border-b border-navy-600 bg-navy-900'}>
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-8 sm:py-12">
         <div className="flex items-center gap-4">
           <img src={logo} alt="" width="64" height="64" className="h-14 w-14 object-contain sm:h-16 sm:w-16" />
@@ -83,7 +84,7 @@ export default function TeamOffers({team, nickname, logo, featuredPlayers, inven
         <section id="bundles" className="scroll-mt-6">
           <h2 className="mb-4 font-display text-2xl font-bold">{bundleLabel}</h2>
           {bundles.length ? <div className={lots ? 'grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-4 [&>article:has(details[open])]:col-span-full [&>article:has(details[open])>div:nth-child(2)]:hidden' : 'grid items-start gap-4 md:grid-cols-2'}>
-            {bundles.map(bundle => <Bundle lots={lots} featuredPlayers={featuredPlayers} key={bundle.id} bundle={bundle} />)}
+            {bundles.map(bundle => <Bundle solo={lots && bundles.length===1} lots={lots} featuredPlayers={featuredPlayers} key={bundle.id} bundle={bundle} />)}
           </div> : <p>No {nickname} {bundleLabel.toLowerCase()} are currently available.</p>}
         </section>
         <section id="singles" className="scroll-mt-6">
