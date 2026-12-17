@@ -1,0 +1,134 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import {readFileSync,mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {createHash} from 'node:crypto'
+import sharp from 'sharp'
+
+// Node 24. Run the actual Next server modules with their aliases and JSON imports,
+// a disposable SQLite database, and no network access or marketplace credentials.
+test('Flags → Ready → Inventory, storefront or eBay preserves title, scope and physical-copy locks',async t=>{
+ const tmp=mkdtempSync(join(tmpdir(),'eetee-ready-'))
+ process.env.TURSO_DATABASE_URL='file:'+join(tmp,'isolated.db')
+ process.env.TURSO_AUTH_TOKEN='test-only'
+ const hooks=registerHooks({
+  resolve(spec,context,next) {
+   if(spec==='server-only')return {url:'data:text/javascript,export default true',shortCircuit:true}
+   if(spec.startsWith('@/'))spec=new URL('../'+spec.slice(2),import.meta.url).href
+   if(spec.startsWith('.')&&!/\.[a-z]+$/i.test(spec))spec+='.js'
+   if(spec.endsWith('.json')&&context.parentURL?.includes('/lib/')&&!context.parentURL.includes('node_modules')) {
+    const url=new URL(spec,context.parentURL)
+    return {url:'data:text/javascript,'+encodeURIComponent('export default '+readFileSync(url,'utf8')),shortCircuit:true}
+   }
+   return next(spec,context)
+  }
+ })
+ const original=global.fetch
+ const calls=[]
+ const published=[]
+ global.fetch=async(url,options)=>{
+  assert.ok(String(url).startsWith('https://api.ebay.com/')||String(url).startsWith('https://apim.ebay.com/'))
+  if(String(url).includes('create_image_from_file'))return Response.json({imageUrl:'https://i.ebayimg.com/test.jpg'})
+  const call=options.headers['X-EBAY-API-CALL-NAME']
+  calls.push({call,xml:options.body})
+  let xml=''
+  if(call==='GetMyeBaySelling')xml='<ActiveList><ItemArray>'+published.map(i=>'<Item><ItemID>'+i.id+'</ItemID><ListingType>FixedPriceItem</ListingType><SellingStatus><CurrentPrice currencyID="USD">12.49</CurrentPrice></SellingStatus></Item>').join('')+'</ItemArray></ActiveList>'
+  if(['AddItem','AddFixedPriceItem'].includes(call)) {
+   const id=String(123000000000+published.length)
+   published.push({id})
+   xml='<ItemID>'+id+'</ItemID>'
+  }
+  return new Response('<'+call+'Response><Ack>Success</Ack>'+xml+'</'+call+'Response>')
+ }
+ t.after(()=>{hooks.deregister();global.fetch=original;rmSync(tmp,{recursive:true,force:true})})
+ const {getTurso}=await import('../lib/db.js')
+ const {ebayQueue}=await import('../lib/ebayQueue.js')
+ const {loadListing,decideListing,saveListing,verifyListing,publishListing}=await import('../lib/listingStore.js')
+ const {shopCatalog,reserveStorefront}=await import('../lib/storefrontOrders.js')
+ const {mergeActive,decisions,readyProducts}=await import('../lib/readyDecisions.mjs')
+ const {inventoryLookup}=await import('../lib/inventoryLookupStore.js')
+ const {saveEditedCard,editableCard}=await import('../lib/cardEditorStore.js')
+ const db=getTurso()
+ await db.batch([
+   'CREATE TABLE inventory_lookup_copies(source_id TEXT,copy_id TEXT PRIMARY KEY,data TEXT)',
+   'CREATE TABLE inventory_lookup_sync(source_id TEXT,synced_at TEXT,copy_count INTEGER)',
+   'CREATE TABLE inventory_lookup_images(source_id TEXT,copy_id TEXT,side TEXT,hash TEXT,data TEXT)',
+   'CREATE TABLE capture_review_copies(copy_id TEXT PRIMARY KEY,data TEXT)',
+   'CREATE TABLE ebay_auth(id TEXT,refresh_token TEXT,access_token TEXT,access_token_expires_at TEXT)',
+   "INSERT INTO ebay_auth VALUES ('ebay','local','local','2099-01-01')",
+ ],'write')
+ const sha=b=>createHash('sha256').update(b).digest('hex')
+ const jpeg=await sharp({create:{width:580,height:800,channels:3,background:'#446633'}}).jpeg().toBuffer()
+ const ids={}
+ for(const kind of ['hold','collection','site','both','auction','ebay','flag','issue','price','locked','old']){
+  const copyId='test-'+kind,id=sha(copyId).slice(0,16)
+  ids[kind]=id
+  const c={id:copyId,publicId:id,player:'Test '+kind,season:kind==='old'?'1990':'2025',brand:'Topps',set:'Chrome',
+   sport:'Football',teams:['Detroit Lions'],parallel:'Red',parallelSuggested:kind==='flag',serial:'01/25',number:'23',
+   rookie:true,autographed:true,relic:true,ownership:'owned',images:{front:sha(jpeg),back:sha(jpeg)},notes:'private'}
+  const r={sessionId:'batch',captureId:kind,disposition:kind==='price'?'Pricing research':'Single',
+   issue:kind==='issue'?'Check the pair.':null,ask:12.49,pricing:{source:'eBay sold'}}
+  await db.execute({sql:"INSERT INTO inventory_lookup_copies VALUES('web',?,?)",args:[copyId,JSON.stringify(c)]})
+  await db.execute({sql:'INSERT INTO capture_review_copies VALUES(?,?)',args:[copyId,JSON.stringify(r)]})
+  for(const side of ['front','back'])await db.execute({sql:"INSERT INTO inventory_lookup_images VALUES('web',?,?,?,?)",args:[copyId,side,sha(jpeg),jpeg.toString('base64')]})
+ }
+ const before=await ebayQueue()
+ assert.equal(before.cards.length,8)
+ assert.deepEqual(before.flagged.map(c=>c.id).sort(),[ids.flag,ids.old].sort())
+ assert.equal(before.cards.find(c=>c.id===ids.price).price,null)
+ assert.ok(before.cards.every(c=>c.title.length<=80&&c.memorabilia&&c.autograph))
+ const old=await editableCard(ids.flag)
+ await saveEditedCard(ids.flag,{metadata:old.metadata,changedFields:['parallel'],revision:old.revision})
+ assert.ok((await ebayQueue()).cards.some(c=>c.id===ids.flag))
+ const title='Jared Goff COLOR MATCH & FIRST ON PRINT'
+ const local=async(kind,cardId=ids[kind])=>{
+  const d=await loadListing(cardId,'ebay')
+  return {cardId,kind,price:kind==='site'?12.49:null,title,confirmed:true,revision:d.draft.revision,
+   sourceRevision:d.sourceRevision,decisionRevision:d.card.decision?.revision||0}
+ }
+ const locked=await local('hold',ids.locked)
+ await db.execute({sql:"INSERT INTO storefront_copy_locks VALUES(?,'other','held')",args:[ids.locked]})
+ await assert.rejects(decideListing(locked))
+ await assert.rejects(decideListing({...await local('site'),title:'a'.repeat(81)}))
+ await assert.rejects(decideListing({...await local('hold'),confirmed:false}))
+ const hold=await local('hold')
+ await decideListing(hold)
+ await assert.rejects(decideListing(hold))
+ await decideListing(await local('collection'))
+ await decideListing(await local('site'))
+ const inv=async id=>(await inventoryLookup()).records.find(c=>c.publicId===id)
+ assert.equal((await inv(ids.collection)).collection,'Personal collection')
+ assert.equal((await inv(ids.hold)).listingTitle,title)
+ assert.equal((await inv(ids.site)).listing.label,'Listed on eetee.cards')
+ assert.equal(published.length,0)
+ assert.ok(!(await ebayQueue()).cards.some(c=>[ids.site,ids.collection,ids.hold].includes(c.id)))
+ await assert.rejects(reserveStorefront({physicalIds:[ids.hold],lines:[{id:ids.hold,cents:1249}]}))
+ await decideListing(await local('reopened',ids.hold))
+ assert.equal((await ebayQueue()).cards.find(c=>c.id===ids.hold).title,title)
+ for(const kind of ['both','auction','ebay']){
+  const cardId=ids[kind],d=await loadListing(cardId,'ebay')
+  const data={...d.draft.data,title,includeStorefront:kind==='both',price:12.49,
+   checks:{identity:true,images:true,copy:true,attributes:true,terms:true},
+   ...(kind==='auction'?{price:.99,format:'auction',startMode:'scheduled',startAt:'2099-01-02T02:00:00.000Z',bestOfferEnabled:true}:{})}
+  const saved=await saveListing({cardId,sourceRevision:d.sourceRevision,revision:0,data})
+  const checked=await verifyListing(saved)
+  await assert.rejects(publishListing({...checked,confirmed:false}))
+  const receipt=await publishListing({...checked,confirmed:true})
+  assert.equal(receipt.status,'published')
+  assert.ok(calls.at(-1).xml.includes('<Title>Jared Goff COLOR MATCH &amp; FIRST ON PRINT</Title>'))
+  if(kind==='auction')assert.ok(calls.at(-1).xml.includes('<BestOfferEnabled>true'))
+  await publishListing({...checked,confirmed:true})
+ }
+ assert.equal(published.length,3)
+ const visible=(await shopCatalog()).cards.cards.filter(c=>Object.values(ids).includes(c.id))
+ assert.equal(visible.length,2)
+ assert.ok(visible.every(c=>!('notes' in c)&&c.priceCents===1249&&c.title===title))
+ assert.ok(visible.find(c=>c.id===ids.both)?.ebayItem)
+ const active=mergeActive({listings:published},await readyProducts(db,await decisions(db)))
+ assert.equal(active.listings.length,4)
+ assert.equal(active.listings.filter(c=>c.location==='eBay + eetee.cards').length,1)
+ assert.equal((await ebayQueue()).cards.length,3)
+ db.close()
+})
