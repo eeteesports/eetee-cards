@@ -61,21 +61,22 @@ test('Flags → Ready → Inventory, storefront or eBay preserves title, scope a
  ],'write')
  const sha=b=>createHash('sha256').update(b).digest('hex')
  const jpeg=await sharp({create:{width:580,height:800,channels:3,background:'#446633'}}).jpeg().toBuffer()
+ const back=await sharp({create:{width:580,height:800,channels:3,background:'#664433'}}).jpeg().toBuffer()
  const ids={}
  for(const kind of ['hold','collection','site','both','auction','ebay','flag','issue','price','locked','old']){
   const copyId='test-'+kind,id=sha(copyId).slice(0,16)
   ids[kind]=id
   const c={id:copyId,publicId:id,player:'Test '+kind,season:kind==='old'?'1990':'2025',brand:'Topps',set:'Chrome',
    sport:'Football',teams:['Detroit Lions'],parallel:'Red',parallelSuggested:kind==='flag',serial:'01/25',number:'23',
-   rookie:true,autographed:true,relic:true,ownership:'owned',images:{front:sha(jpeg),back:sha(jpeg)},notes:'private'}
+   rookie:true,autographed:true,relic:true,ownership:'owned',images:{front:sha(jpeg),back:sha(back)},notes:'private'}
   const r={sessionId:'batch',captureId:kind,disposition:kind==='price'?'Pricing research':'Single',
    issue:kind==='issue'?'Check the pair.':null,ask:12.49,pricing:{source:'eBay sold'}}
-  if(['both','auction','ebay'].includes(kind))r.photoQA={source:'ipad-geometry-v1',versions:{
-    front:{verified:true,sha256:sha(jpeg)},back:{verified:true,sha256:sha(jpeg)}
+  if(['both'].includes(kind))r.photoQA={source:'ipad-geometry-v1',versions:{
+    front:{verified:true,sha256:sha(jpeg)},back:{verified:true,sha256:sha(back)}
   }}
   await db.execute({sql:"INSERT INTO inventory_lookup_copies VALUES('web',?,?)",args:[copyId,JSON.stringify(c)]})
   await db.execute({sql:'INSERT INTO capture_review_copies VALUES(?,?)',args:[copyId,JSON.stringify(r)]})
-  for(const side of ['front','back'])await db.execute({sql:"INSERT INTO inventory_lookup_images VALUES('web',?,?,?,?)",args:[copyId,side,sha(jpeg),jpeg.toString('base64')]})
+  for(const side of ['front','back'])await db.execute({sql:"INSERT INTO inventory_lookup_images VALUES('web',?,?,?,?)",args:[copyId,side,sha(side==='front'?jpeg:back),(side==='front'?jpeg:back).toString('base64')]})
  }
  const first=await ebayQueue()
  assert.deepEqual(first.pricing.map(c=>c.id),[ids.price])
@@ -126,21 +127,25 @@ test('Flags → Ready → Inventory, storefront or eBay preserves title, scope a
  const forged=await saveListing({cardId:ids.site,revision:0,sourceRevision:unapproved.sourceRevision,
   data:{...unapproved.draft.data,checks:{identity:true,copy:true,terms:true,attributes:true,images:true}}})
  assert.equal(forged.data.checks.images,false)
- await assert.rejects(verifyListing(forged),/front and back/)
- await assert.rejects(decideListing(await local('site')),/front and back/)
+ // With no historical approvals, the actual files are checked during verification.
+ const verified=await verifyListing(forged)
+ assert.equal(verified.status,'verified')
+ assert.equal((await loadListing(ids.site,'ebay')).draft.status,'verified')
+ assert.equal((await db.execute("SELECT 1 FROM sqlite_master WHERE name='queue_photo_approvals'")).rows.length,0)
  const source=await editableCard(ids.site)
- const approve=(side,change={})=>savePhoto(db,source,side,jpeg,{approve:true,hash:sha(jpeg),version:version(source.images[side]),settings:{...settings,...change}})
+ const approve=(side,change={})=>savePhoto(db,source,side,side==='front'?jpeg:back,{approve:true,hash:sha(side==='front'?jpeg:back),version:version(source.images[side]),settings:{...settings,...change}})
  await approve('front')
- await assert.rejects(verifyListing(forged),/back/)
- await assert.rejects(decideListing(await local('site')),/back/)
+ assert.equal((await verifyListing(forged)).status,'verified')
+ await assert.rejects(decideListing({...await local('site'),revision:999}),/changed/)
  await approve('back',{rotation:179.5,brightness:1.03,left:.03})
  await assert.rejects(approve('back'),/changed/)
+ await assert.rejects(publishListing({...verified,confirmed:true}),/changed/)
  await assert.rejects(verifyListing(forged),/changed/)
  const after=await editableCard(ids.site)
  assert.equal(after.revision,source.revision)
  assert.equal(after.images.front.revision,null)
  assert.ok(after.images.back.revision)
- assert.notEqual(sha(await editorImageBytes(after,'back')),sha(jpeg))
+ assert.notEqual(sha(await editorImageBytes(after,'back')),sha(back))
  assert.deepEqual((await ebayQueue()).cards.find(c=>c.id===ids.site).photoChecks,{front:true,back:true})
  await decideListing(await local('site'))
  const inv=async id=>(await inventoryLookup()).records.find(c=>c.publicId===id)
@@ -175,5 +180,25 @@ test('Flags → Ready → Inventory, storefront or eBay preserves title, scope a
  assert.equal(active.listings.length,4)
  assert.equal(active.listings.filter(c=>c.location==='eBay + eetee.cards').length,1)
  assert.equal((await ebayQueue()).cards.length,3)
+ const lot=await local('teamlot',ids.flag)
+ const callsBefore=calls.length
+ await assert.rejects(decideListing({...lot,price:0}),/amount/)
+ await assert.rejects(decideListing({...lot,revision:100,price:1}),/changed/)
+ const savedLot=await decideListing(lot)
+ assert.equal(savedLot.team,'Detroit Lions')
+ assert.equal(savedLot.price,1)
+ assert.equal(calls.length,callsBefore)
+ assert.equal((await inv(ids.flag)).listing.label,'Team Lots')
+ assert.equal((await inv(ids.flag)).listingType,'Bundle')
+ assert.equal((await inv(ids.flag)).captureReview.disposition,'Bundle')
+ assert.equal((await inv(ids.flag)).captureReview.ask,1)
+ assert.equal((await inv(ids.flag)).decision.price_cents,100)
+ await assert.rejects(decideListing(lot))
+ assert(!(await ebayQueue()).cards.some(c=>c.id===ids.flag))
+ assert(!(await shopCatalog()).cards.cards.some(c=>c.id===ids.flag))
+ await assert.rejects(reserveStorefront({physicalIds:[ids.flag],lines:[{id:ids.flag,cents:100}]}))
+ const other=await local('teamlot',ids.price)
+ assert.equal((await decideListing({...other,price:3.25})).price,3.25)
+ assert.equal((await inv(ids.price)).askingPrice,3.25)
  db.close()
 })

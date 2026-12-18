@@ -165,7 +165,7 @@ function ReviewForm({item,onSaved}) {
    {pair&&<><p className={styles.note}>Front · {item.sides?.[0]||'Unknown'} &nbsp; Back · {item.sides?.[1]||'Unknown'}</p>
     <label className={styles.check}><input type="checkbox" checked={!!checks.pair} onChange={e=>edit({checks:{...checks,pair:e.target.checked}})}/>Both photos show this card</label></>}
    {photo&&<>{item.evidence && item.evidence!==item.issue && <p className={styles.note}>{item.evidence}</p>}
-    <p className={styles.note}>Open a photo to edit and approve that side. Save below updates card details only.</p></>}
+    <p className={styles.note}>Open a photo if you want to make changes. Save below updates card details only.</p></>}
    <div className={styles.inputGrid}>{primary.map(field)}</div>
    {extras.length>0 && <details className={styles.more} onToggle={e=>setExpanded(e.currentTarget.open)}>
     <summary>Other card details</summary>

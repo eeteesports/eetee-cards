@@ -1,6 +1,8 @@
 'use client'
 
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
+import {lotAmount,lotTeam} from '../lib/teamLotTerms.mjs'
+import proTeams from '../data/team-logos.json'
 import {createPortal} from 'react-dom'
 import QueuePhotoEditor from './QueuePhotoEditor'
 import ListingFees from './ListingFees'
@@ -19,7 +21,7 @@ const filters=[
  ['suggested','Recommended',card=>card.suggestedPrice!=null],
  ['drafts','Drafts',card=>!!card.listingTerms],
 ]
-const formats=[['fixed','Buy It Now'],['auction','Auction'],['keep','Don’t List']]
+const formats=[['fixed','Buy It Now'],['auction','Auction'],['teamlot','Team Lots'],['keep','Don’t List']]
 const without=(obj,ids)=>Object.fromEntries(Object.entries(obj).filter(([id])=>!ids.has(id)))
 const dateLabel=iso=>new Date(iso).toLocaleString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' ET'
 async function request(url,body) {
@@ -35,19 +37,17 @@ async function prepare(card,terms) {
  const detail=await request(endpoint+'?'+new URLSearchParams({cardId:card.id}))
  const {draft,sourceRevision,availabilityError}=detail
  if(availabilityError)throw Error(availabilityError)
- if(!holding(destination(terms))){
-  const missing=['front','back'].filter(k=>!detail.card.photoHashes?.[k])
-  if(missing.length)throw Error('Open and save the '+missing.join(' and ')+' photo in Ready before listing.')
- }
  const changed=['player','year','set','number','parallel','serial'].some(k=>normalize(card[k])!==normalize(detail.card.metadata[k]))
  if(changed || card.revision!==detail.card.revision || (detail.card.decision?.revision||0)!==card.decisionRevision ||
     !['draft','verified'].includes(draft.status) || draft.revision!==(card.listingTerms?.revision||0))
    throw Error('Card or draft changed. Refresh and review it again.')
  const kind=destination(terms),auction=kind==='auction'
- const price=holding(kind)?null:Number(auction?terms.bid:terms.bin)
- const title=terms.title.trim()
- const summary={card,terms,kind,price,title}
- if(kind==='site'||holding(kind))return {...summary,local:{
+ const price=holding(kind)?null:Number(kind==='teamlot'?lotAmount(terms):auction?terms.bid:terms.bin)
+ const title=terms.title.trim()||card.title
+ const team=kind==='teamlot'?lotTeam(detail.card.metadata,title,Object.keys(proTeams)):null
+ if(kind==='teamlot'&&!team)throw Error('Confirm the team in the card details first.')
+ const summary={card,terms,kind,price,title,team}
+ if(kind==='site'||kind==='teamlot'||holding(kind))return {...summary,local:{
    action:'decide',kind,price,title,cardId:card.id,revision:draft.revision,decisionRevision:card.decisionRevision,sourceRevision,
  }}
  const base=draft.data
@@ -138,16 +138,18 @@ function Confirmation({entries,failed,busy,publish,close}) {
  const ebay=entries.filter(e=>e.checked)
  const kept=entries.filter(e=>holding(e.kind)).length
  const [pending,setPending]=useState(!!ebay.length)
- const saleCount=entries.length-kept
- const label=[saleCount?'Publish '+saleCount:'',kept?'Keep '+kept:''].filter(Boolean).join(' · ')
+ const lots=entries.filter(e=>e.kind==='teamlot').length
+ const saleCount=entries.length-kept-lots
+ const label=[saleCount?'Publish '+saleCount:'',lots?'Move '+lots+' to Team Lots':'',kept?'Keep '+kept:''].filter(Boolean).join(' · ')
  return <Dialog name="Confirm decisions" close={close} busy={busy} wide>
   <h2>Confirm decisions</h2>
   <Failures items={failed}/>
   {entries.some(e=>e.kind==='both')&&<p>Cards listed in both places appear on eetee.cards with a Buy on eBay link. Each copy has one checkout.</p>}
   {kept>0&&<p>Kept cards stay in inventory and are removed from sale on eetee.cards.</p>}
-  <ul className={styles.summary}>{entries.map(({card,kind,price,title,data,checked})=>
+  {lots>0&&<p>Team Lots keeps these cards in inventory at the prices below. They won’t be listed individually.</p>}
+  <ul className={styles.summary}>{entries.map(({card,kind,price,title,data,checked,team})=>
    <li key={card.id}><strong>{title}</strong><div>{destinations[kind]}
-    {kind==='auction'?' · '+data.duration+' days · '+money(price)+' starting bid · '+(data.startAt?dateLabel(data.startAt):'Start immediately')+' · Offers '+(data.bestOfferEnabled?'on':'off'):price!=null?' · Buy It Now '+money(price):''}
+    {kind==='teamlot'?' · '+team+' · '+money(price):kind==='auction'?' · '+data.duration+' days · '+money(price)+' starting bid · '+(data.startAt?dateLabel(data.startAt):'Start immediately')+' · Offers '+(data.bestOfferEnabled?'on':'off'):price!=null?' · Buy It Now '+money(price):''}
    </div>
    {data&&<small>{data.shippingProfileId==='271651693012'?'USPS Ground Advantage':'Selected shipping policy'}</small>}
    {checked?.warnings?.length>0&&<details><summary>eBay validation notes</summary>{checked.warnings.map((warning,i)=><p key={i}>{warning}</p>)}</details>}
@@ -193,7 +195,7 @@ function ReadyPhotos({item,open}){
    <button key={side} type="button" aria-label={'Enlarge '+side+' of '+item.player} onPointerEnter={e=>preview(e,side)} onPointerLeave={dismiss} onPointerDown={dismiss}
     onClick={()=>{dismiss();open('photo',side)}}>
     <img src={item[side]} alt={side+' of '+item.player} loading="lazy" decoding="async"/>
-    <span>{item.photoChecks?.[side]?side+' ✓':'Check '+side}</span>
+    <span>{side}</span>
    </button>)}</div>
   {peek&&createPortal(<img alt="" aria-hidden="true" className={styles.peek} style={peek.style} src={item[peek.side]}/>,document.body)}
  </>
@@ -201,30 +203,32 @@ function ReadyPhotos({item,open}){
 
 function ReadyRow({item,terms,selected,disabled,update,toggle,open,error}) {
  const fixed=terms.format==='fixed',auction=terms.format==='auction'
+ const lot=terms.format==='teamlot',priced=fixed||lot
  const issue=error||(selected?termsError(terms):'')
  const finish=parallelLabel(item.parallel)
  return <article className={styles.row} data-selected={selected} aria-label={item.title}>
   <input className={styles.select} aria-label={'Select '+item.title} type="checkbox" checked={selected} disabled={disabled} onChange={toggle}/>
   <ReadyPhotos item={item} open={open}/>
   <div className={styles.identity}>
-   <label className={styles.title}>
+   {lot?<strong>{terms.title||item.title}</strong>:<label className={styles.title}>
     <span>Proposed eBay listing title <b data-limit={terms.title.length===80}>{terms.title.length}/80</b></span>
     <textarea aria-label={'Proposed eBay listing title for '+item.player} maxLength={80} rows={2} disabled={disabled}
      value={terms.title} onKeyDown={e=>{if(e.key==='Enter')e.preventDefault()}}
      onChange={e=>update({title:e.target.value.replace(/[\r\n]+/g,' ').slice(0,80)})}/>
-   </label>
+   </label>}
    <div className={styles.badges}>{item.badges.map(b=><span key={b.label} title={b.title} data-badge={b.label}>{b.label}{b.detail?' '+b.detail:''}</span>)}</div>
    {finish&&<div className={styles.parallel}><span>Parallel</span> {finish}</div>}
-   {item.priceBasis&&<div className={styles.basis}>{money(item.suggestedPrice)} suggested · {item.priceBasis}</div>}
+   {!lot&&item.priceBasis&&<div className={styles.basis}>{money(item.suggestedPrice)} suggested · {item.priceBasis}</div>}
    {fixed&&!terms.bin&&item.priceNote&&<small>{item.priceNote}</small>}
-   {item.listingTerms&&<small>Saved draft</small>}
+   {item.listingTerms&&!lot&&<small>Saved draft</small>}
   </div>
   <div className={styles.decision}>
    <div role="group" className={styles.formats} aria-label={'Listing format for '+item.player}>
     {formats.map(([key,label])=><button type="button" key={key} disabled={disabled} aria-pressed={key===terms.format}
      onClick={()=>key==='auction'?open('auction'):update({format:key})}>{label}</button>)}
    </div>
-   {auction&&<button type="button" className={styles.settings} disabled={disabled} onClick={()=>open('auction')}>
+   {lot&&<small>{lotTeam(item,terms.title||item.title,Object.keys(proTeams))||'Confirm team'} · No individual listing</small>}
+   {auction&&<button type="button"  className={styles.settings} disabled={disabled} onClick={()=>open('auction')}>
     {money(+terms.bid)} · {terms.duration} days · Offers {terms.offers?'on':'off'}<br/>
     {terms.startMode==='scheduled'?dateLabel(auctionInstant(terms.startAt)):'When published'} · <u>Edit</u>
    </button>}
@@ -238,10 +242,11 @@ function ReadyRow({item,terms,selected,disabled,update,toggle,open,error}) {
   </div>
   <div className={styles.price}>
    <label>List price
-    <span data-disabled={!fixed}><b>$</b><input aria-label={'List price for '+item.player} type="text" inputMode="decimal" autoComplete="off"
-     value={fixed?terms.bin:''} placeholder={fixed?'':'N/A'} disabled={!fixed||disabled} onChange={e=>update({bin:e.target.value})}/></span>
+    <span data-disabled={!priced}><b>$</b><input aria-label={'List price for '+item.player} type="text" inputMode="decimal" autoComplete="off"
+     value={lot?terms.lot:fixed?terms.bin:''} placeholder={lot?'1.00':fixed?'':'N/A'} disabled={!priced||disabled} onChange={e=>update(lot?{lot:e.target.value}:{bin:e.target.value,lot:e.target.value})}/></span>
    </label>
-   {fixed&&item.siteAsk!=null&&<button disabled={disabled} className={styles.link} onClick={()=>update({bin:item.siteAsk.toFixed(2)})}>Use site price {money(item.siteAsk)}</button>}
+   {lot&&<small>Per card · defaults to $1</small>}
+   {fixed&&item.siteAsk!=null&&<button disabled={disabled} className={styles.link} onClick={()=>update({bin:item.siteAsk.toFixed(2),lot:item.siteAsk.toFixed(2)})}>Use site price {money(item.siteAsk)}</button>}
   </div>
   <fieldset className={styles.locations} disabled={disabled||!fixed}><legend>Location</legend>
    <label><input type="checkbox" checked={auction||fixed&&terms.ebay} onChange={e=>update({ebay:e.target.checked})}/>eBay</label>
@@ -349,6 +354,8 @@ export default function EbayReviewQueue({query}) {
    const ids=new Set(done.map(r=>r.item.card.id))
    for(const {item} of done)try{sessionStorage.removeItem(titleKey(item.card))}catch{}
    const kept=done.filter(r=>holding(r.item.kind)).length
+   const lots=done.filter(r=>r.item.kind==='teamlot').length
+   const active=done.length-kept-lots
    const failed=results.filter(r=>r.error)
    setFailures(prev=>prev.concat(failed.map(({item,error})=>({id:item.card.id,title:item.title,error,stage:'Submission unconfirmed. Check status before retrying'}))))
    const receipts=done.filter(r=>r.item.checked).map(r=>r.value)
@@ -356,7 +363,7 @@ export default function EbayReviewQueue({query}) {
    setCards(prev=>prev.filter(c=>!ids.has(c.id)))
    setErrors(prev=>({...prev,...Object.fromEntries(failed.map(r=>[r.item.card.id,r.error]))}))
    setVerified([])
-   setMessage([receipts.length?feeNotice(receipts,null,true):'',done.length-kept?(done.length-kept)+' moved to Active':'',kept?kept+' kept in inventory':'',failed.length?failed.length+' could not be confirmed. Check status before retrying.':''].filter(Boolean).join(' · '))
+   setMessage([receipts.length?feeNotice(receipts,null,true):'',active?active+' moved to Active':'',lots?lots+' moved to Team Lots':'',kept?kept+' kept in inventory':'',failed.length?failed.length+' could not be confirmed. Check status before retrying.':''].filter(Boolean).join(' · '))
    await load()
    window.dispatchEvent(new Event('eetee-workflow-updated'))
   }finally{setBusy(false)}
@@ -370,7 +377,7 @@ export default function EbayReviewQueue({query}) {
  }
  return <section className={styles.page}>
   <div className={styles.heading}>
-   <div><h1>Ready <span>{cards.length}</span></h1><p>Set prices, choose where to sell, or keep cards in your collection.</p></div>
+   <div><h1>Ready <span>{cards.length}</span></h1><p>Choose a sale format, move cards to Team Lots, or keep them. Photos are checked automatically.</p></div>
    <button onClick={load} disabled={loading||busy}>{loading?'Loading…':'Refresh'}</button>
   </div>
   {additions.length>0&&<details>
@@ -409,7 +416,7 @@ export default function EbayReviewQueue({query}) {
      open={(type,side)=>setModal({type,item,side})}/>
    </div>)}
   </section>}
-  {modal?.type==='photo'&&<QueuePhotoEditor side={modal.side} cardId={modal.item.id} label={modal.item.player} onSaved={()=>{setVerified([]);setMessage('Photo approved for '+modal.item.player+'. Review decisions again to recheck the card.');setErrors(prev=>without(prev,new Set([modal.item.id])));setFailures(prev=>prev.filter(f=>f.id!==modal.item.id));load()}} onClose={close}/>}
+  {modal?.type==='photo'&&<QueuePhotoEditor side={modal.side} cardId={modal.item.id} label={modal.item.player} onSaved={()=>{setVerified([]);setMessage('Photo saved for '+modal.item.player+'. Review decisions again to recheck the card.');setErrors(prev=>without(prev,new Set([modal.item.id])));setFailures(prev=>prev.filter(f=>f.id!==modal.item.id));load()}} onClose={close}/>}
   {modal?.type==='auction'&&<Auction item={modal.item} terms={terms(modal.item)} save={t=>{update(modal.item,t);close()}} close={close}/>}
   {modal?.type==='detail'&&<Dialog name="eBay draft" close={closeDetail} busy={busy} wide>
    <div className={styles.draftHeader}><strong>eBay draft · Final terms come from Ready</strong><button disabled={busy} onClick={closeDetail}>Back to Ready</button></div>

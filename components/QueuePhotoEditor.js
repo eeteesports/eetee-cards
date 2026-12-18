@@ -72,7 +72,7 @@ export default function QueuePhotoEditor({cardId,label,side:initial,sides=['fron
     version:photo.version,hash:photo.hash,settings:s,approve:true
    })})
    const data=await r.json()
-   if(!r.ok||!data.approved||data.side!==side)throw Error(data.error||'Could not confirm approval.')
+   if(!r.ok||!data.approved||data.side!==side)throw Error(data.error||'Could not save the photo.')
    set(defaults);onSaved?.()
    onClose()
   }catch(e){setError(e.message)}finally{setBusy(false)}
@@ -100,7 +100,7 @@ export default function QueuePhotoEditor({cardId,label,side:initial,sides=['fron
   {error&&<p role="alert">{error}</p>}
   <footer><small>Keep every edge visible and the printed text upright.</small>
    <button type="button" disabled={busy||!dirty} onClick={()=>set(defaults)}>Reset</button>
-   <button type="button" disabled={!photo||busy} onClick={save}>{busy?'Saving…':'Save & approve '+side}</button>
+   <button type="button" disabled={!photo||busy} onClick={save}>{busy?'Saving…':'Save '+side}</button>
   </footer>
  </dialog>
 }

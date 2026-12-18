@@ -116,3 +116,18 @@ test('fresh research keeps sold, active, date, finish, grade, serial and outlier
  assert.notEqual(priceKey(card),priceKey({...card,parallel:'Refractor'}))
  assert.equal(priceKey(card),priceKey({...card,title:'COLOR MATCH',price:18}))
 })
+
+test('Team Lots uses $1 unless an owner sets the list price and never needs a selling location',async()=>{
+ const {lotTeam,lotAmount}=await import('../lib/teamLotTerms.mjs')
+ const t={...initialTerms({price:4.99}),format:'teamlot',ebay:false,site:false}
+ assert.equal(destination(t),'teamlot')
+ assert.equal(termsError(t),'')
+ assert.equal(t.lot,'1.00')
+ assert.equal(lotAmount({...t,lot:''}),'1.00')
+ assert.equal(initialTerms({listingTerms:{ownerPrice:1.99}}).lot,'1.99')
+ assert.match(termsError({...t,lot:'0'}),/price/)
+ assert.match(termsError({...t,lot:'3.456'}),/price/)
+ assert.equal(lotTeam({sport:'Football',teams:['Houston Oilers']},'',[]),'Tennessee Titans')
+ assert.equal(lotTeam({sport:'football',teams:['Michigan (college)']},'RC Michigan Carolina Panthers',['Carolina Panthers']),'Carolina Panthers')
+ assert.equal(lotTeam({sport:'Baseball',teams:['Cardinals']},'',[]),'Cardinals')
+})

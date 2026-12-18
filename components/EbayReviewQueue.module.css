@@ -49,7 +49,7 @@
 .parallel span,.basis,.identity small{color:var(--muted);font-weight:450}
 .parallel span{margin-right:5px}
 .decision{min-width:0}
-.formats{border:1px solid #c9d9d0;background:#f2f6f4;border-radius:9px;padding:3px;display:flex}
+.formats{border:1px solid #c9d9d0;background:#f2f6f4;border-radius:9px;padding:3px;display:grid;grid-template-columns:1fr 1fr;gap:2px}
 .formats button{flex:1 1 auto;color:#416156;background:transparent;white-space:nowrap;font-weight:600;font-size:13px;min-height:34px;border-radius:6px;padding:4px 6px}
 .formats [aria-pressed=true]{color:white;background:var(--green)}
 .formats button:enabled:not([aria-pressed=true]):hover{background:#ddece4}
@@ -100,6 +100,7 @@
  .heading>div{flex:1}
  .filters{gap:9px}
  .title textarea{font-size:16px;min-height:4.5em}
+ .formats{grid-template-columns:repeat(4,1fr)}
  .formats button{min-height:40px}
  .locations label{min-height:34px}
 }
@@ -110,6 +111,7 @@
  .price{grid-area:cost;width:100%}.locations{grid-area:places;width:100%}
  .photos{align-self:center;max-width:155px}.photos img{height:92px}
  .title textarea{min-height:3.15em}
+ .formats{grid-template-columns:1fr 1fr}
  .formats button{padding-inline:3px}
 }
 .peek{position:fixed;z-index:10000;pointer-events:none;object-fit:contain;width:auto;height:auto;border:5px solid white;border-radius:9px;box-shadow:0 6px 36px #112e2470;background:white}
