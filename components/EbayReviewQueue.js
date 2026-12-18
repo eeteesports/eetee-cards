@@ -257,6 +257,7 @@ export default function EbayReviewQueue({query}) {
  const [loading,setLoading]=useState(true)
  const [search,setSearch]=useState(query.q)
  const [batch,setBatch]=useState(query.batch)
+ const [combined,setCombined]=useState([])
  const [filter,setFilter]=useState('all')
  const [selected,setSelected]=useState({})
  const [edits,setEdits]=useState({})
@@ -276,6 +277,7 @@ export default function EbayReviewQueue({query}) {
    const response=await request('/api/admin/ebay-queue')
    if(index!==fetchNumber.current)return
    setPricing(response.pricing||[])
+   setCombined(response.combined||[])
    const records=response.cards.filter(c=>toList(c)&&!c.externalListing&&!c.checks)
    const recovered={}
    try{
@@ -299,7 +301,9 @@ export default function EbayReviewQueue({query}) {
   window.addEventListener('eetee-card-updated',load)
   return ()=>window.removeEventListener('eetee-card-updated',load)
  },[load])
- const batches=useMemo(()=>new Map(cards.filter(c=>c.batchId).map(c=>[c.batchId,c.batch||'Capture batch'])),[cards])
+ const batches=useMemo(()=>new Map([...cards,...combined].filter(c=>c.batchId).map(c=>[c.batchId,c.batch||'Capture batch'])),[cards,combined])
+ const additions=combined.filter(c=>!c.pending&&(!batch||batch===c.batchId))
+ const pendingCombinations=combined.filter(c=>c.pending&&(!batch||batch===c.batchId))
  const scoped=useMemo(()=>cards.filter(c=>!batch||c.batchId===batch),[cards,batch])
  const current=filters.find(([id])=>filter===id)[2]
  const shown=scoped.filter(c=>current(c)&&matches(c.search,search))
@@ -369,6 +373,11 @@ export default function EbayReviewQueue({query}) {
    <div><h1>Ready <span>{cards.length}</span></h1><p>Set prices, choose where to sell, or keep cards in your collection.</p></div>
    <button onClick={load} disabled={loading||busy}>{loading?'Loading…':'Refresh'}</button>
   </div>
+  {additions.length>0&&<details>
+   <summary>{additions.length} {additions.length===1?'card was':'cards were'} added to existing eBay listings in the past 7 days</summary>
+   <ul>{additions.map((c,i)=><li key={i}><a href={'https://www.ebay.com/itm/'+c.item} target="_blank" rel="noreferrer">{c.title}</a> · Quantity after update {c.quantity} · ${Number(c.price).toFixed(2)} each</li>)}</ul>
+  </details>}
+  {pendingCombinations.map((c,i)=><p key={i} role="status">Checking eBay quantity for {c.title}. This copy is reserved until confirmed.</p>)}
   <div className={styles.filters}>
    <label>Capture batch<select value={batch} disabled={busy} onChange={e=>setBatch(e.target.value)}>
     <option value="">All batches &amp; inventory</option>

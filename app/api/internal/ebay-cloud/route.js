@@ -1,3 +1,4 @@
+import { soldMembers } from '@/lib/quantityListing.mjs'
 import { createHash, timingSafeEqual, verify } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
@@ -27,6 +28,7 @@ async function ebay(path, token, options = {}) {
 }
 
 function match(line, inventory, published) {
+  if (published?.kind==='quantity') return soldMembers(line,inventory,published)
   if (line.quantity !== 1 || !/^\d+$/.test(line.legacyItemId || '')) return []
   const sku = line.sku || ''
   const item = line.legacyItemId
@@ -128,7 +130,8 @@ async function run({shadow, eventOrder}) {
       const lock=locks.get(card.publicId)
       const receipt=receipts.get(card.publicId)
       return {copy_id:r.copy_id,card,id:card.publicId,lock:lock?.status,
-        receiptItem:receipt && lock?.order_id==='listing:'+receipt.id ? String(receipt.item || '') : null}
+        receiptItem:receipt && lock?.order_id==='listing:'+receipt.id ? String(receipt.item || '') :
+          lock?.order_id?.startsWith('ebay-item:') ? lock.order_id.slice(10) : null}
     }).filter(r=>/^[a-f0-9]{16}$/.test(r.id))
     let allocated = 0
     for (const order of remote) {

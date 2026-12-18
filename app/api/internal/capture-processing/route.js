@@ -1,3 +1,4 @@
+import { combineCaptures, activeSingle } from '@/lib/combineCaptures.js'
 import { timingSafeEqual } from 'node:crypto'
 import { prepareSpeech } from '@/lib/captureSpeech.mjs'
 import { priceCorrectedCaptures } from '@/lib/ebayQueue'
@@ -38,12 +39,16 @@ export async function GET(request) {
     }
     await prepareRecognitionQueue(db)
     if (Date.now() < deadline - 15000) {
-      const reviewed = await Promise.all(Array.from({length:3},()=>recognizeNextCapture(db)))
+      const reviewed = await Promise.all(Array.from({length:3},()=>recognizeNextCapture(db,activeSingle)))
       for (const status of reviewed) results[status]=(results[status]||0)+1
     }
     if (Date.now() < deadline + 10000) {
       try { results.priceChecks = await priceCorrectedCaptures(db) }
       catch (err) { console.error('Corrected capture pricing will retry', err.name) }
+    }
+    if (Date.now()<deadline+10000) {
+      try { results.combined=await combineCaptures(db,deadline+35000) }
+      catch (error) { console.error('Capture quantity check deferred',error.name) }
     }
     return Response.json({ queued, results }, { headers })
   } catch (error) {
