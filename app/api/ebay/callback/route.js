@@ -1,14 +1,10 @@
+import { migrationId, verifyMigrationGrant } from '@/lib/ebayMigration.mjs'
+import { tradingCall } from '@/lib/listingEbay'
 import { cookies } from 'next/headers'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
-// GET /api/ebay/callback — eBay redirects here after Evan approves (or
-// denies) the connection. Exchanges the one-time code for an access +
-// refresh token pair and stores them in Turso (ebay_auth, single row) —
-// eetee-cards-app reads/refreshes from there when pulling orders/
-// listings. This route is the only place that ever sees the raw
-// authorization code; nothing about it touches the desktop app directly
-// (it isn't publicly reachable, which is the whole reason this lives
-// here instead).
+// The existing seller grant remains in 'ebay'. The optional migration grant
+// has its own row and is saved only after eBay verifies the seller and scopes.
 import { getTurso } from '@/lib/db'
 
 export async function GET(request) {
@@ -31,7 +27,7 @@ export async function GET(request) {
 
   const basicAuth = Buffer.from(`${EBAY_APP_ID}:${EBAY_CERT_ID}`).toString('base64')
   const tokenRes = await fetch('https://api.ebay.com/identity/v1/oauth2/token', {
-    method: 'POST',
+    method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(12000),
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
       Authorization: `Basic ${basicAuth}`,
@@ -44,10 +40,18 @@ export async function GET(request) {
   })
 
   const tokenData = await tokenRes.json()
-  if (!tokenRes.ok || !tokenData.access_token) {
+  if (!tokenRes.ok || !tokenData.access_token || !tokenData.refresh_token || !(tokenData.expires_in > 0)) {
     return new Response('eBay connection failed. Restart from eetee Admin.', { status: 502 })
   }
 
+  const migration = state.endsWith('.migration')
+  if (migration) {
+    try {
+      await verifyMigrationGrant(tokenData.access_token, async token => (await tradingCall('GetUser', '', {token})).User)
+    } catch {
+      return new Response('Could not verify the same seller, unpaid purchases and feedback. Existing connections were preserved. Return to Sales to retry.', {status: 422})
+    }
+  }
   const now = new Date()
   const accessExpiresAt = new Date(now.getTime() + tokenData.expires_in * 1000).toISOString()
   const refreshExpiresAt = tokenData.refresh_token_expires_in
@@ -58,7 +62,7 @@ export async function GET(request) {
   await turso.execute({
     sql: `
       INSERT INTO ebay_auth (id, access_token, refresh_token, access_token_expires_at, refresh_token_expires_at, connected_at, updated_at)
-      VALUES ('ebay', @accessToken, @refreshToken, @accessExpiresAt, @refreshExpiresAt, datetime('now'), datetime('now'))
+      VALUES (@account, @accessToken, @refreshToken, @accessExpiresAt, @refreshExpiresAt, datetime('now'), datetime('now'))
       ON CONFLICT(id) DO UPDATE SET
         access_token = @accessToken,
         refresh_token = @refreshToken,
@@ -67,6 +71,7 @@ export async function GET(request) {
         updated_at = datetime('now')
     `,
     args: {
+      account: migration ? migrationId : 'ebay',
       accessToken: tokenData.access_token,
       refreshToken: tokenData.refresh_token,
       accessExpiresAt,
@@ -74,6 +79,7 @@ export async function GET(request) {
     },
   })
 
+  if (migration) return Response.redirect(new URL('/admin/sales?view=pending', request.url), 303)
   if (state.endsWith('.sales')) return Response.redirect(new URL('/api/internal/ebay-cloud/setup', request.url), 303)
 
   return new Response(

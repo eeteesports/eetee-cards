@@ -1,3 +1,5 @@
+import { migrationGrant } from '@/lib/ebayMigration.mjs'
+import { readCommitments } from '@/lib/ebayCommitments.mjs'
 import { getServerSession } from 'next-auth'
 import { redirect } from 'next/navigation'
 import { authOptions } from '@/lib/auth'
@@ -12,7 +14,7 @@ const formatDate = new Intl.DateTimeFormat('en-US', {
 })
 const panel = 'rounded-xl border border-slate-700 bg-slate-900 p-4 sm:p-5'
 const action = 'inline-flex items-center rounded-lg border border-slate-600 px-3 py-2 font-semibold text-slate-100 hover:bg-slate-700'
-const filters = [['ship', 'To ship'], ['recent', 'Last 30 days'], ['review', 'Inventory review'], ['all', 'All orders']]
+const filters = [['ship', 'To ship'], ['pending', 'Awaiting payment'], ['recent', 'Last 30 days'], ['review', 'Inventory review'], ['all', 'All orders']]
 const textStatus = {
   sold: 'Matched to inventory',
   'sold in Holiday inventory': 'Matched to Holiday inventory',
@@ -89,6 +91,31 @@ function Order({ order }) {
   )
 }
 
+async function PendingPurchases({orders}) {
+  let purchases
+  let failed = false
+  try {
+    const token = await migrationGrant(getTurso())
+    const now = Date.now()
+    if (token) purchases = await readCommitments(token, new Date(now-89.999*DAY).toISOString(), new Date(now).toISOString())
+  } catch { failed = true }
+  if (!purchases) return <section className={panel}>
+    <h2 className="text-lg font-bold">Unpaid purchases {failed ? 'could not be checked' : 'need eBay permission'}</h2>
+    <p className="mb-4 mt-2">Check Seller Hub while this view is unavailable. Paid sales continue to sync separately.</p>
+    <p className="mb-4 text-sm text-slate-300">Connect the same eBay seller to read unpaid purchases and feedback and test listing changes. eBay grants permission to manage feedback and listings. This connection only reads data and validates listings. It cannot publish through this workflow.</p>
+    <a className={action} href="/api/ebay/connect?migration=1">{failed ? 'Reconnect' : 'Connect'} eBay for API checks</a>
+  </section>
+  const titles = new Map(orders.flatMap(order => order.lines.map(line => [line.item, line.title])))
+  return <section className={panel}>
+    <h2 className="text-lg font-bold">Awaiting payment · {purchases.length}</h2>
+    <p className="my-2 text-slate-300">Open commitments created in the past 90 days. Hold these cards until a paid order arrives.</p>
+    <ul className="divide-y divide-slate-700">{purchases.map(purchase => <li key={purchase.id} className="py-3">
+      <a className="underline" href={'https://www.ebay.com/itm/'+purchase.item}>{purchase.quantity} × {titles.get(purchase.item) || purchase.sku || 'Listing '+purchase.item}</a>
+      <p className="text-sm text-slate-300">{formatDate.format(new Date(purchase.created))} ET · {purchase.locked ? 'Payment in progress' : 'Unpaid'} · {purchase.item}</p>
+    </li>)}</ul>
+  </section>
+}
+
 export default async function SalesPage({ searchParams }) {
   if (!await getServerSession(authOptions)) redirect('/login?callbackUrl=/admin/sales')
   const params = await searchParams
@@ -130,8 +157,10 @@ export default async function SalesPage({ searchParams }) {
           <a className={action} href="/admin/inventory">Inventory</a>
         </nav>
       </header>
+      {filter === 'pending' ? <PendingPurchases orders={orders} /> : <>
       {snapshot && <p className="text-sm text-slate-300">{filtered.length} {filtered.length === 1 ? 'order' : 'orders'}</p>}
       {filtered.map(order => <Order key={order.id} order={order} />)}
+      </>}
     </section>
   )
 }

@@ -1,3 +1,4 @@
+import { migrationScopes } from '@/lib/ebayMigration.mjs'
 import { randomBytes } from 'node:crypto'
 import { cookies } from 'next/headers'
 import { getServerSession } from 'next-auth'
@@ -22,10 +23,11 @@ export async function GET(request) {
   }
 
   const sales = new URL(request.url).searchParams.get('sales') === '1'
-  const scopes = sales
+  const migration = new URL(request.url).searchParams.get('migration') === '1'
+  const scopes = migration ? migrationScopes : sales
     ? SCOPES + ' https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly https://api.ebay.com/oauth/api_scope/commerce.notification.subscription'
     : SCOPES
-  const state = randomBytes(32).toString('hex') + (sales ? '.sales' : '')
+  const state = randomBytes(32).toString('hex') + (migration ? '.migration' : sales ? '.sales' : '')
   cookies().set('eetee-ebay-state', state, { httpOnly: true, sameSite: 'lax', secure: true, maxAge: 600, path: '/api/ebay' })
   const params = new URLSearchParams({
     client_id: EBAY_APP_ID,
