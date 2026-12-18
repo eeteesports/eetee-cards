@@ -95,13 +95,13 @@ test('checklist, player, card number, team and serial can be corrected together'
  assert.deepEqual([c.player,c.number,c.teams,c.serial,c.printRun],['New Player','AC-21',['A','B'],'02',10])
  assert.equal((await f.review()).identity.team,'A / B')
 })
-test('pairing and quality checks cannot be bypassed with a metadata change',async t=>{
+test('pairing is required and saving facts never approves a photo',async t=>{
  const f=await setup(t,{review:{issue:'Verify the front and back show the same card.',identity:{pair:false,observedIssue:'severe glare'}}})
  await assert.rejects(f.save({parallel:'Base'}),/both photos/)
- await assert.rejects(f.save({parallel:'Base'},{pair:true}),/usable/)
  await assert.rejects(f.save({parallel:''},{pair:true,photo:true}),/finish|parallel/)
  assert.ok((await f.review()).issue)
- await f.save({parallel:'Base'},{pair:true,photo:true})
+ await f.save({parallel:'Base'},{pair:true})
+ assert.equal((await f.review()).photoQA,undefined)
  assert.equal((await f.review()).issue,null)
 })
 test('reject stale edits, unrelated fields and reassigned receipts without changes',async t=>{

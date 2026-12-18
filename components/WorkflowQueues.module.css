@@ -32,7 +32,7 @@
 
 .total{margin:10px 0 14px;color:#416354;font-size:14px;font-weight:650}
 .issue{display:grid;grid-template-columns:auto minmax(155px,1fr) minmax(340px,1.8fr);align-items:start;gap:20px;overflow-wrap:anywhere}
-.issuePhotos button{padding:0;background:#edf3ee;color:#385e50;font-weight:600;font-size:12px;line-height:24px;text-transform:capitalize;overflow:hidden;cursor:zoom-in}
+.issuePhotos>button{padding:0;background:#edf3ee;color:#385e50;font-weight:600;font-size:12px;line-height:24px;text-transform:capitalize;overflow:hidden;cursor:zoom-in}
 .issuePhotos img{width:clamp(90px,9vw,128px);height:clamp(120px,12.6vw,178px)}
 .cardSummary{padding:4px 0}
 .cardSummary h2{line-height:1.3}

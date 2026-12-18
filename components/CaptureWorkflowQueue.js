@@ -49,7 +49,7 @@ function Transcript({sid}){
  const {data,error,refresh,loading}=useOwnerQueue('/api/admin/workflow?'+new URLSearchParams({speech:sid}))
  return <section style={{padding:'12px 0',lineHeight:1.6}}>
   {loading?<p>Loading transcript…</p>:<p className={styles.note}>{error||data?.status}</p>}
-  {data?.segments?.map((s,i)=><p key={i}><strong>{s.pair?'Card '+s.pair:s.uncertain?'Uncertain':s.intro?'Batch introduction':'Unassigned'}</strong> · {s.from}–{s.to}s · {s.text}</p>)}
+  {data?.segments?.map((s,i)=><p key={i}><strong>{s.pair?'Card '+s.pair:s.uncertain?'Uncertain':s.intro?'Batch introduction':s.closing?'Batch closing note':'Unassigned'}</strong> · {s.from}–{s.to}s · {s.text}</p>)}
   {data?.segments?.length===0&&<p>No speech detected.</p>}
   {data?.photos&&<details><summary>Photo timing</summary>{data.photos.map(([front,back],i)=><p key={i}>Card {i+1} · Front {front??'–'}s · Back {back??'–'}s</p>)}</details>}
   {!data?.segments&&!loading&&<button onClick={refresh}>Refresh transcript</button>}
@@ -123,13 +123,14 @@ function Correction({item,refresh,onResolved}) {
   <Link href={item.href} target={separate?'_blank':undefined} rel={separate?'noreferrer':undefined}>{item.hrefLabel || 'Open request history'}</Link>
  </div>
  if(!action)return <article className={styles.panel}>
+  {cardId&&<Photos item={item} current refresh={refresh}/>}
   <h2>{item.label}{item.side ? ' · ' + item.side : ''}</h2>
   {item.request&&<p>{item.request}</p>}
   {item.detail&&<p>{item.detail}</p>}
   {links}
  </article>
  return <article className={styles.panel+' '+styles.issue}>
-  <Photos item={item} current/>
+  <Photos item={item} current refresh={refresh}/>
   <div className={styles.cardSummary}>
    <h2>{item.label}</h2>
    {item.request&&<p>{item.request}</p>}

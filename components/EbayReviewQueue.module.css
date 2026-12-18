@@ -112,3 +112,4 @@
  .title textarea{min-height:3.15em}
  .formats button{padding-inline:3px}
 }
+.peek{position:fixed;z-index:10000;pointer-events:none;object-fit:contain;width:auto;height:auto;border:5px solid white;border-radius:9px;box-shadow:0 6px 36px #112e2470;background:white}

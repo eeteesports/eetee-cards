@@ -1,7 +1,11 @@
 'use client'
 
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
-import Composer,{PhotoZoom} from './ListingComposer'
+import {createPortal} from 'react-dom'
+import QueuePhotoEditor from './QueuePhotoEditor'
+import ListingFees from './ListingFees'
+import {feeNotice} from '../lib/sellerCapacity.mjs'
+import Composer from './ListingComposer'
 import {auctionInstant,destination,destinations,easternTime,holding,initialTerms,parallelLabel,readyBadges,readyTitle,termsError} from '../lib/readyTerms.mjs'
 import {matches,normalize} from '../lib/inventoryLookup.mjs'
 import {readyCount,toList} from '../lib/workflowCounts.mjs'
@@ -31,6 +35,10 @@ async function prepare(card,terms) {
  const detail=await request(endpoint+'?'+new URLSearchParams({cardId:card.id}))
  const {draft,sourceRevision,availabilityError}=detail
  if(availabilityError)throw Error(availabilityError)
+ if(!holding(destination(terms))){
+  const missing=['front','back'].filter(k=>!detail.card.photoHashes?.[k])
+  if(missing.length)throw Error('Open and save the '+missing.join(' and ')+' photo in Ready before listing.')
+ }
  const changed=['player','year','set','number','parallel','serial'].some(k=>normalize(card[k])!==normalize(detail.card.metadata[k]))
  if(changed || card.revision!==detail.card.revision || (detail.card.decision?.revision||0)!==card.decisionRevision ||
     !['draft','verified'].includes(draft.status) || draft.revision!==(card.listingTerms?.revision||0))
@@ -53,7 +61,7 @@ async function prepare(card,terms) {
   startMode:auction?terms.startMode:'',
   startAt:auction&&terms.startMode==='scheduled'?auctionInstant(terms.startAt):'',
   priceSource:auction?'Starting bid set in Ready':'Buy It Now price confirmed in Ready',
-  checks:{images:true,identity:true,copy:true,attributes:true,terms:true},
+  checks:{images:false,identity:true,copy:true,attributes:true,terms:true},
  }
  const saved=await request(endpoint,{action:'save',cardId:card.id,revision:draft.revision,sourceRevision,data})
  const checked=await request(endpoint,{action:'verify',id:saved.id,revision:saved.revision})
@@ -123,18 +131,18 @@ function Auction({item,terms,save,close}) {
  </Dialog>
 }
 
+function Failures({items}){
+ return items.length>0?<div role="alert" className={styles.error}>{items.map(f=><p key={f.id}><strong>{f.title}</strong> · {f.stage} · {f.error}</p>)}</div>:null
+}
 function Confirmation({entries,failed,busy,publish,close}) {
  const ebay=entries.filter(e=>e.checked)
  const kept=entries.filter(e=>holding(e.kind)).length
- const currency=ebay[0]?.checked.feeReport?.currency||'USD'
- const fees=ebay.map(e=>e.checked.feeReport?.total)
- const total=fees.every(Number.isFinite)&&ebay.every(e=>(e.checked.feeReport?.currency||'USD')===currency)
-   ? money(fees.reduce((n,x)=>n+x,0),currency):'unavailable'
+ const [pending,setPending]=useState(!!ebay.length)
  const saleCount=entries.length-kept
  const label=[saleCount?'Publish '+saleCount:'',kept?'Keep '+kept:''].filter(Boolean).join(' · ')
  return <Dialog name="Confirm decisions" close={close} busy={busy} wide>
   <h2>Confirm decisions</h2>
-  {failed>0&&<p className={styles.error}>{failed} could not be verified and will stay out of this submission.</p>}
+  <Failures items={failed}/>
   {entries.some(e=>e.kind==='both')&&<p>Cards listed in both places appear on eetee.cards with a Buy on eBay link. Each copy has one checkout.</p>}
   {kept>0&&<p>Kept cards stay in inventory and are removed from sale on eetee.cards.</p>}
   <ul className={styles.summary}>{entries.map(({card,kind,price,title,data,checked})=>
@@ -144,12 +152,51 @@ function Confirmation({entries,failed,busy,publish,close}) {
    {data&&<small>{data.shippingProfileId==='271651693012'?'USPS Ground Advantage':'Selected shipping policy'}</small>}
    {checked?.warnings?.length>0&&<details><summary>eBay validation notes</summary>{checked.warnings.map((warning,i)=><p key={i}>{warning}</p>)}</details>}
   </li>)}</ul>
-  {ebay.length>0&&<p>Estimated eBay insertion fees {total}. Final fees are calculated at publication.</p>}
+  {ebay.length>0&&<ListingFees rows={ebay.map(e=>({...e.checked,data:e.data}))} busy={busy} onPending={setPending}/>}
   <div className={styles.actions}>
    <button disabled={busy} onClick={close}>Back to edit</button>
-   <button className={styles.primary} disabled={busy} onClick={publish}>{busy?'Saving…':label}</button>
+   <button className={styles.primary} disabled={busy||pending} onClick={publish}>{busy?'Saving…':label}</button>
   </div>
  </Dialog>
+}
+
+function ReadyPhotos({item,open}){
+ const [peek,setPeek]=useState(null)
+ const dismiss=()=>setPeek(null)
+ function preview(event,side){
+  if(event.pointerType!=='mouse'||!window.matchMedia('(any-hover:hover)').matches)return
+  const box=event.currentTarget.getBoundingClientRect()
+  const right=window.innerWidth-box.right>box.left
+  const room=(right?window.innerWidth-box.right:box.left)-28
+  if(room<160)return
+  const height=Math.min(window.innerHeight-32,490)
+  const top=Math.max(16,Math.min(window.innerHeight-height-16,(box.top+box.bottom-height)/2))
+  setPeek({side,style:{top,maxHeight:height,maxWidth:Math.min(room,430),
+    [right?'left':'right']:(right?box.right:window.innerWidth-box.left)+12}})
+ }
+ useEffect(()=>{
+  if(!peek)return
+  const key=e=>{if(e.key==='Escape')dismiss()}
+  window.addEventListener('keydown',key)
+  window.addEventListener('scroll',dismiss,true)
+  window.addEventListener('blur',dismiss)
+  window.addEventListener('resize',dismiss)
+  return ()=>{
+   window.removeEventListener('keydown',key)
+   window.removeEventListener('scroll',dismiss,true)
+   window.removeEventListener('blur',dismiss)
+   window.removeEventListener('resize',dismiss)
+  }
+ },[peek])
+ return <>
+  <div className={styles.photos}>{['front','back'].map(side=>
+   <button key={side} type="button" aria-label={'Enlarge '+side+' of '+item.player} onPointerEnter={e=>preview(e,side)} onPointerLeave={dismiss} onPointerDown={dismiss}
+    onClick={()=>{dismiss();open('photo',side)}}>
+    <img src={item[side]} alt={side+' of '+item.player} loading="lazy" decoding="async"/>
+    <span>{item.photoChecks?.[side]?side+' ✓':'Check '+side}</span>
+   </button>)}</div>
+  {peek&&createPortal(<img alt="" aria-hidden="true" className={styles.peek} style={peek.style} src={item[peek.side]}/>,document.body)}
+ </>
 }
 
 function ReadyRow({item,terms,selected,disabled,update,toggle,open,error}) {
@@ -158,11 +205,7 @@ function ReadyRow({item,terms,selected,disabled,update,toggle,open,error}) {
  const finish=parallelLabel(item.parallel)
  return <article className={styles.row} data-selected={selected} aria-label={item.title}>
   <input className={styles.select} aria-label={'Select '+item.title} type="checkbox" checked={selected} disabled={disabled} onChange={toggle}/>
-  <div className={styles.photos}>{['front','back'].map(side=>
-   <button key={side} type="button" aria-label={'Enlarge '+side+' of '+item.player} onClick={()=>open('photo',side)}>
-    <img src={item[side]} alt={side+' of '+item.player} loading="lazy" decoding="async"/>
-    <span>{side}</span>
-   </button>)}</div>
+  <ReadyPhotos item={item} open={open}/>
   <div className={styles.identity}>
    <label className={styles.title}>
     <span>Proposed eBay listing title <b data-limit={terms.title.length===80}>{terms.title.length}/80</b></span>
@@ -221,6 +264,7 @@ export default function EbayReviewQueue({query}) {
  const [message,setMessage]=useState('')
  const [loadError,setLoadError]=useState('')
  const [busy,setBusy]=useState(false)
+ const [failures,setFailures]=useState([])
  const [verified,setVerified]=useState([])
  const [modal,setModal]=useState(null)
  const editor=useRef()
@@ -286,8 +330,9 @@ export default function EbayReviewQueue({query}) {
    const valid=results.filter(r=>r.value).map(r=>r.value)
    const failed=results.filter(r=>r.error)
    setErrors(Object.fromEntries(failed.map(r=>[r.item.id,r.error])))
+   setFailures(failed.map(({item,error})=>({id:item.id,title:terms(item).title||item.title,error,stage:'Excluded from submission'})))
    setVerified(valid)
-   setMessage(failed.length?failed.length+' could not be verified. Check the highlighted rows.':'')
+   setMessage('')
    if(results.some(r=>r.value?.checked||r.error))await load()
   }finally{setBusy(false)}
  }
@@ -301,11 +346,13 @@ export default function EbayReviewQueue({query}) {
    for(const {item} of done)try{sessionStorage.removeItem(titleKey(item.card))}catch{}
    const kept=done.filter(r=>holding(r.item.kind)).length
    const failed=results.filter(r=>r.error)
+   setFailures(prev=>prev.concat(failed.map(({item,error})=>({id:item.card.id,title:item.title,error,stage:'Submission unconfirmed. Check status before retrying'}))))
+   const receipts=done.filter(r=>r.item.checked).map(r=>r.value)
    setSelected(prev=>without(prev,ids));setEdits(prev=>without(prev,ids))
    setCards(prev=>prev.filter(c=>!ids.has(c.id)))
    setErrors(prev=>({...prev,...Object.fromEntries(failed.map(r=>[r.item.card.id,r.error]))}))
    setVerified([])
-   setMessage([done.length-kept?(done.length-kept)+' moved to Active':'',kept?kept+' kept in inventory':'',failed.length?failed.length+' could not be confirmed. Check status before retrying.':''].filter(Boolean).join(' · '))
+   setMessage([receipts.length?feeNotice(receipts,null,true):'',done.length-kept?(done.length-kept)+' moved to Active':'',kept?kept+' kept in inventory':'',failed.length?failed.length+' could not be confirmed. Check status before retrying.':''].filter(Boolean).join(' · '))
    await load()
    window.dispatchEvent(new Event('eetee-workflow-updated'))
   }finally{setBusy(false)}
@@ -343,6 +390,7 @@ export default function EbayReviewQueue({query}) {
    <button className={styles.primary} disabled={disabled||!chosen.length||!!invalid} onClick={review}>Review decisions{chosen.length?' ('+chosen.length+')':''}</button>
   </div>
   {pending>0&&<p className={styles.notice}>{pending} {pending===1?'card is':'cards are'} still in Processing for price research. Refresh to see completed checks.</p>}
+  {!verified.length&&<Failures items={failures}/>}
   {message&&<p role="status" className={styles.notice}>{message}</p>}
   {!loading&&!shown.length&&!loadError&&<p className={styles.empty}>{cards.length?'No cards match these filters.':'No cards waiting for a listing decision.'}</p>}
   {!!shown.length&&<section className={styles.list} aria-label="Cards awaiting decisions">
@@ -352,12 +400,12 @@ export default function EbayReviewQueue({query}) {
      open={(type,side)=>setModal({type,item,side})}/>
    </div>)}
   </section>}
-  {modal?.type==='photo'&&<PhotoZoom side={modal.side} card={{metadata:modal.item,images:{front:{url:modal.item.front},back:{url:modal.item.back}}}} onClose={close}/>}
+  {modal?.type==='photo'&&<QueuePhotoEditor side={modal.side} cardId={modal.item.id} label={modal.item.player} onSaved={()=>{setVerified([]);setMessage('Photo approved for '+modal.item.player+'. Review decisions again to recheck the card.');setErrors(prev=>without(prev,new Set([modal.item.id])));setFailures(prev=>prev.filter(f=>f.id!==modal.item.id));load()}} onClose={close}/>}
   {modal?.type==='auction'&&<Auction item={modal.item} terms={terms(modal.item)} save={t=>{update(modal.item,t);close()}} close={close}/>}
   {modal?.type==='detail'&&<Dialog name="eBay draft" close={closeDetail} busy={busy} wide>
    <div className={styles.draftHeader}><strong>eBay draft · Final terms come from Ready</strong><button disabled={busy} onClick={closeDetail}>Back to Ready</button></div>
    <Composer ref={editor} cardId={modal.item.id} onUpdated={load} editOnly proposed={terms(modal.item).title}/>
   </Dialog>}
-  {!!verified.length&&<Confirmation entries={verified} failed={Object.keys(errors).length} busy={busy} publish={publish} close={()=>{setVerified([]);setMessage('')}}/>}
+  {!!verified.length&&<Confirmation entries={verified} failed={failures} busy={busy} publish={publish} close={()=>{setVerified([]);setMessage('')}}/>}
  </section>
 }

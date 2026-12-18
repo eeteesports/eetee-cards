@@ -149,3 +149,15 @@ test('overlapping ticks leave an active speech window alone and retry only damag
  assert.equal(count,1)
  assert.equal(await prepareSpeech(files,batch,async()=>({seconds:20,segments:[],more:false})),true)
 })
+
+test('a separate closing clip supplies batch context without attaching speech to the last card',async t=>{
+ const {files}=fixture(t)
+ const cards=[{id:randomUUID(),frontAt:12000,backAt:13500},{id:randomUUID(),frontAt:9000,backAt:11000}]
+ const batch={id:randomUUID(),cards,clips:[{id:randomUUID(),start:28000}]}
+ await prepareSpeech(files,batch,async()=>({more:false,seconds:12,segments:[
+  {t0:0,t1:3000,text:'Look for checkerboards',noSpeechProb:0.1,avgLogprob:-0.4},
+  {t0:4000,t1:5000,text:'uncertain words',noSpeechProb:0.9,avgLogprob:-2},
+ ]}))
+ for(const c of cards)assert.equal(await speechCandidate(files,batch.id,c.id),
+  'Closing note (batch context only, verify details on this copy) Look for checkerboards')
+})

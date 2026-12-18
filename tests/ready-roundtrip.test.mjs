@@ -70,6 +70,9 @@ test('Flags → Ready → Inventory, storefront or eBay preserves title, scope a
    rookie:true,autographed:true,relic:true,ownership:'owned',images:{front:sha(jpeg),back:sha(jpeg)},notes:'private'}
   const r={sessionId:'batch',captureId:kind,disposition:kind==='price'?'Pricing research':'Single',
    issue:kind==='issue'?'Check the pair.':null,ask:12.49,pricing:{source:'eBay sold'}}
+  if(['both','auction','ebay'].includes(kind))r.photoQA={source:'ipad-geometry-v1',versions:{
+    front:{verified:true,sha256:sha(jpeg)},back:{verified:true,sha256:sha(jpeg)}
+  }}
   await db.execute({sql:"INSERT INTO inventory_lookup_copies VALUES('web',?,?)",args:[copyId,JSON.stringify(c)]})
   await db.execute({sql:'INSERT INTO capture_review_copies VALUES(?,?)',args:[copyId,JSON.stringify(r)]})
   for(const side of ['front','back'])await db.execute({sql:"INSERT INTO inventory_lookup_images VALUES('web',?,?,?,?)",args:[copyId,side,sha(jpeg),jpeg.toString('base64')]})
@@ -116,6 +119,29 @@ test('Flags → Ready → Inventory, storefront or eBay preserves title, scope a
  await decideListing(hold)
  await assert.rejects(decideListing(hold))
  await decideListing(await local('collection'))
+ const {savePhoto,version}=await import('../lib/queuePhotos.mjs')
+ const {DEFAULT_IMAGE_SETTINGS:settings}=await import('../lib/cardEditorInput.mjs')
+ const {editorImageBytes}=await import('../lib/cardEditorStore.js')
+ const unapproved=await loadListing(ids.site,'ebay')
+ const forged=await saveListing({cardId:ids.site,revision:0,sourceRevision:unapproved.sourceRevision,
+  data:{...unapproved.draft.data,checks:{identity:true,copy:true,terms:true,attributes:true,images:true}}})
+ assert.equal(forged.data.checks.images,false)
+ await assert.rejects(verifyListing(forged),/front and back/)
+ await assert.rejects(decideListing(await local('site')),/front and back/)
+ const source=await editableCard(ids.site)
+ const approve=(side,change={})=>savePhoto(db,source,side,jpeg,{approve:true,hash:sha(jpeg),version:version(source.images[side]),settings:{...settings,...change}})
+ await approve('front')
+ await assert.rejects(verifyListing(forged),/back/)
+ await assert.rejects(decideListing(await local('site')),/back/)
+ await approve('back',{rotation:179.5,brightness:1.03,left:.03})
+ await assert.rejects(approve('back'),/changed/)
+ await assert.rejects(verifyListing(forged),/changed/)
+ const after=await editableCard(ids.site)
+ assert.equal(after.revision,source.revision)
+ assert.equal(after.images.front.revision,null)
+ assert.ok(after.images.back.revision)
+ assert.notEqual(sha(await editorImageBytes(after,'back')),sha(jpeg))
+ assert.deepEqual((await ebayQueue()).cards.find(c=>c.id===ids.site).photoChecks,{front:true,back:true})
  await decideListing(await local('site'))
  const inv=async id=>(await inventoryLookup()).records.find(c=>c.publicId===id)
  assert.equal((await inv(ids.collection)).collection,'Personal collection')

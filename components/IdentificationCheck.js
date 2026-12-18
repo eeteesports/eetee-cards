@@ -127,7 +127,7 @@ export default function IdentificationCheck({item,refresh}) {
   if(result.card?.id!==item.id)throw Error('Could not verify this change. Refresh to check the card.')
  }
  return <article className={styles.panel+' '+styles.issue}>
-  <Photos item={item} current/>
+  <Photos item={item} current refresh={refresh}/>
   <div className={styles.cardSummary}><h2>{readyTitle(item)}</h2><p>{item.batch}</p>
    {!!small.length&&item.copyId&&<p>Copy {item.copyId}</p>}
    <button type="button" onClick={()=>window.dispatchEvent(new CustomEvent('eetee-open-fix-card',{detail:{cardId:item.id,side:'front',onSaved:refresh}}))}>Edit card</button>

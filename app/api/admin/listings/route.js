@@ -1,15 +1,16 @@
+import {sellerCapacity} from "@/lib/sellerCapacity.mjs"
 import {getServerSession} from 'next-auth'
 import {authOptions} from '@/lib/auth'
 import {sameReviewOrigin} from '@/lib/imageReviewInput.mjs'
 import {checkListingDuplicates,decideListing,loadListing,saveListing,verifyListing,publishListing} from '@/lib/listingStore'
-import {sellerPolicies,conditionPolicies} from '@/lib/listingEbay'
+import {sellerPolicies,conditionPolicies,sellerAllowance,tradingCall} from '@/lib/listingEbay'
 export const dynamic='force-dynamic'
 export const runtime='nodejs'
 export const maxDuration=60
 const headers={'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow'}
 export async function GET(request){
  if(!await getServerSession(authOptions))return Response.json({error:'Owner login required.'},{status:401,headers})
- try{const q=new URL(request.url).searchParams;return Response.json(q.get('conditions')==='1'?await conditionPolicies():q.get('policies')==='1'?await sellerPolicies():q.get('duplicates')==='1'?await checkListingDuplicates(q.get('cardId'),q.get('title')):await loadListing(q.get('cardId'),q.get('marketplace')||'ebay'),{headers})}catch(e){return Response.json({error:e.status?e.message:'Could not load listing tools.'},{status:e.status||503,headers})}
+ try{const q=new URL(request.url).searchParams;return Response.json(q.get("capacity")==="1"?await sellerCapacity(tradingCall,sellerAllowance):q.get('conditions')==='1'?await conditionPolicies():q.get('policies')==='1'?await sellerPolicies():q.get('duplicates')==='1'?await checkListingDuplicates(q.get('cardId'),q.get('title')):await loadListing(q.get('cardId'),q.get('marketplace')||'ebay'),{headers})}catch(e){return Response.json({error:e.status?e.message:'Could not load listing tools.'},{status:e.status||503,headers})}
 }
 export async function POST(request){
  if(!await getServerSession(authOptions))return Response.json({error:'Owner login required.'},{status:401,headers})

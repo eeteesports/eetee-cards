@@ -7,6 +7,8 @@ import {recordInventoryDisposition} from '@/lib/inventoryDisposition.mjs'
 import {initializeStorefrontOrders} from '@/lib/storefrontOrders'
 import {getTurso} from '@/lib/db'
 import teams from '@/data/team-bundles.json'
+import catalog from '@/lib/publicCatalog'
+const singleCopies = new Set(catalog.cards.map(card => card.id))
 const bundleCopies = new Set(teams.bundles.flatMap(bundle => bundle.cards.map(card => card.id)))
 export const dynamic='force-dynamic'
 export async function GET(request){
@@ -30,7 +32,7 @@ export async function PATCH(request) {
  const body = await request.json().catch(() => null)
  try {
   await initializeStorefrontOrders()
-  return reply(await recordInventoryDisposition(getTurso(), body, bundleCopies))
+  return reply(await recordInventoryDisposition(getTurso(), body, bundleCopies, singleCopies))
  } catch (error) {
   return reply({error:error.status ? error.message : 'The inventory status could not be verified. Refresh before retrying.'}, error.status || 503)
  }

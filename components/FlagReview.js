@@ -1,4 +1,5 @@
 'use client'
+import QueuePhotoEditor from './QueuePhotoEditor'
 
 import {useRef,useState} from 'react'
 import {isFrozenFractor,frozenStamp,frozenStamps,frozenRun} from '../lib/frozenFractor.mjs'
@@ -68,19 +69,22 @@ export function Field({name,values,change}) {
  </label>
 }
 
-export function Photos({item,current=false}) {
+export function Photos({item,current=false,refresh}) {
+ const [stamp,setStamp]=useState(0)
+ const id=!item.unavailable&&(item.cardId||(item.action==='identification'&&item.id))
+ const saved=()=>{setStamp(Date.now());refresh?.()}
  const dialog=useRef(null)
  const [side,setSide]=useState(null)
  const [zoom,setZoom]=useState(false)
  const url=key=>item.action==='identification'?item[key]:current
   ? '/api/admin/cards/'+encodeURIComponent(item.cardId)+'/image?'+new URLSearchParams({side:key,v:item.revision})
   : '/api/admin/capture/image?'+new URLSearchParams({id:item[key]})
- const preview=side=>item.source ? '/api/admin/inventory/image?'+new URLSearchParams({source:item.source,id:item.copyId,side,v:item.revision}) : url(side)
+ const preview=side=>id?'/api/admin/cards/'+encodeURIComponent(id)+'/image?'+new URLSearchParams({side,scan:1,v:stamp||item.revision}):item.source ? '/api/admin/inventory/image?'+new URLSearchParams({source:item.source,id:item.copyId,side,v:item.revision}) : url(side)
  const sides=['front','back'].filter(key=>item.action==='identification'?item[key]:current||item[key])
  const alt=key=>key+' of '+(item.player||item.label||'unidentified card')
  function show(key) {
   setZoom(false);setSide(key)
-  if(!dialog.current.open)dialog.current.showModal()
+  if(!id&&!dialog.current.open)dialog.current.showModal()
  }
  return <div className={styles.issuePhotos}>
   {sides.map(key=><button key={key} type="button" aria-label={'Enlarge '+alt(key)} onClick={()=>show(key)}>
@@ -89,6 +93,7 @@ export function Photos({item,current=false}) {
     if(image.getAttribute('src')!==url(key)) image.src=url(key)
    }}/><span>{key}</span>
   </button>)}
+  {id&&side&&<QueuePhotoEditor cardId={id} label={item.player||item.label} side={side} sides={sides} onSaved={saved} onClose={()=>setSide(null)}/>}
   <dialog ref={dialog} className={styles.viewer} aria-label="Card photos" onClose={()=>setSide(null)}>
    <div className={styles.actions}>
     {sides.map(key=><button type="button" key={key} aria-pressed={key===side} onClick={()=>show(key)}>{key==='front'?'Front':'Back'}</button>)}
@@ -160,14 +165,14 @@ function ReviewForm({item,onSaved}) {
    {pair&&<><p className={styles.note}>Front · {item.sides?.[0]||'Unknown'} &nbsp; Back · {item.sides?.[1]||'Unknown'}</p>
     <label className={styles.check}><input type="checkbox" checked={!!checks.pair} onChange={e=>edit({checks:{...checks,pair:e.target.checked}})}/>Both photos show this card</label></>}
    {photo&&<>{item.evidence && item.evidence!==item.issue && <p className={styles.note}>{item.evidence}</p>}
-    <label className={styles.check}><input type="checkbox" checked={!!checks.photo} onChange={e=>edit({checks:{...checks,photo:e.target.checked}})}/>I checked both photos and they are usable</label></>}
+    <p className={styles.note}>Open a photo to edit and approve that side. Save below updates card details only.</p></>}
    <div className={styles.inputGrid}>{primary.map(field)}</div>
    {extras.length>0 && <details className={styles.more} onToggle={e=>setExpanded(e.currentTarget.open)}>
     <summary>Other card details</summary>
     {expanded && <div className={styles.inputGrid}>{extras.map(field)}</div>}
    </details>}
    <div className={styles.actions}>
-    <button className={styles.save} type="submit" disabled={(pair&&!checks.pair)||(photo&&!checks.photo)}>{busy?'Saving…':'Save'}</button>
+    <button className={styles.save} type="submit" disabled={pair&&!checks.pair}>{busy?'Saving…':'Save card details'}</button>
     {draft && <button type="button" onClick={reset}>Reset</button>}
    </div>
   </fieldset>
@@ -179,7 +184,7 @@ function ReviewForm({item,onSaved}) {
 export default function FlagReview({item,onSaved,refresh}) {
  const values=item.values
  return <article className={styles.panel+' '+styles.issue} data-flag={item.copyId}>
-  <Photos item={item}/>
+  <Photos item={item} refresh={refresh}/>
   <div className={styles.cardSummary}>
    <h2>{item.player || 'Unidentified card'} {item.number?'· #'+item.number:''}</h2>
    {values&&<p>{[values.year,values.set||values.brand,values.sport].filter(Boolean).join(' ')}</p>}
