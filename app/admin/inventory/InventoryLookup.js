@@ -43,7 +43,6 @@ export default function InventoryLookup({scope='inventory'}){
    const result=await response.json()
    if(!response.ok)throw Error(result.error||'Could not update inventory.')
    mutation.current++
-   loadedRevision.current=null
    setData(current=>({...current,records:current.records.map(record=>record.key===card.key?applyDisposition(record,result):record)}))
    setChange(null)
    setDepartureFeedback({message:card.player+' #'+card.number+(result.status==='owned'?' is back on hand.':' marked '+result.status+'.')})
@@ -51,8 +50,7 @@ export default function InventoryLookup({scope='inventory'}){
   finally{setSaving(false)}
  }
 
- const loadedRevision=useRef(null)
- const refresh=useCallback(async(checkOnly=false)=>{
+ const refresh=useCallback(async()=>{
   if(inFlight.current)return;inFlight.current=true;setLoading(true)
   const startedAt=mutation.current
   try{
@@ -62,12 +60,6 @@ export default function InventoryLookup({scope='inventory'}){
     if(!r.ok)return null
     return r.json()
    }
-   if(checkOnly===true && loadedRevision.current!=null){
-    const state=await marker()
-    if(state && state.revision===loadedRevision.current){
-     setData(old=>({...old,syncedAt:state.syncedAt}));setError('');return
-    }
-   }
    for(let attempt=0;attempt<2;attempt++){
     const first=await fetchPage(0),all=[...first.records];let changed=false
     for(let offset=1000;offset<(first.total||0);offset+=1000){const d=await fetchPage(offset);if(first.revision==null?d.syncedAt!==first.syncedAt:d.revision!==first.revision){changed=true;break}all.push(...d.records)}
@@ -75,12 +67,11 @@ export default function InventoryLookup({scope='inventory'}){
     if(changed){if(attempt===0)continue;throw Error('Inventory changed while loading. Refresh to get the newest snapshot.')}
     // Ignore snapshots that predate a save. Later refreshes must pick up changes on other devices.
     if(startedAt!==mutation.current)return
-    loadedRevision.current=first.revision
     all.sort((a,b)=>String(b.created).localeCompare(String(a.created))||a.id.localeCompare(b.id));setData({...first,records:all.filter(c=>scope==='pc'?isPersonalCollection(c):!isPersonalCollection(c))});setError(first.error||'');break
    }
   }catch(e){setError(e.message||'Refresh failed. Showing the last loaded inventory.')}finally{inFlight.current=false;setLoading(false)}
  },[scope])
- useEffect(()=>{refresh();const tick=()=>{if(!document.hidden)refresh(true)};const timer=setInterval(tick,60000);window.addEventListener('focus',tick);return()=>{clearInterval(timer);window.removeEventListener('focus',tick)}},[refresh])
+ useEffect(()=>{refresh()},[refresh])
  useEffect(()=>{const params=new URLSearchParams(window.location.search);setQuery(params.get('q')||'');setBatch(params.get('batch')||'');if(params.get('listing')==='teamlot')setListing('teamlot');if(params.get('copy'))setQuery(params.get('copy'))},[])
  const indexed=useMemo(()=>data.records.map(c=>({...c,search:searchText(c)})),[data.records])
  const sets=useMemo(()=>[...new Set(data.records.map(c=>[c.brand,c.set].filter(Boolean).join(' ')).filter(Boolean))].sort(),[data.records])
@@ -93,11 +84,11 @@ export default function InventoryLookup({scope='inventory'}){
  useEffect(()=>{if(active)dialog.current?.showModal()},[active])
  const pages=Math.max(1,Math.ceil(shown.length/40)),currentPage=Math.min(page,pages-1),selected=data.records.find(c=>c.key===active)
  function clear(){setBatch('');setQuery('');setSet('');setParallel('');setNumber('');setListing('');setOwnership('')}
- const stale=data.syncedAt&&Date.now()-new Date(data.syncedAt).getTime()>10*60*1000
+ const stale=data.syncedAt&&Date.now()-new Date(data.syncedAt).getTime()>36*3600000
  return <div className={styles.page}>
   <header className={styles.heading}><div><span className={styles.eyebrow}>{scope==='pc'?'PERSONAL COLLECTION':'EETEE INVENTORY'}</span><h1>{scope==='pc'?'Your PC inventory':'Find a card in inventory'}</h1><p>{scope==='pc'?'Cards marked PC or Personal collection in the Collection field.':'Search any attribute, including cards not listed for sale. Cards marked PC are kept in Collecting.'}</p></div><button onClick={refresh} disabled={loading}>{loading?'Refreshing…':'Refresh inventory'}</button></header>
   <div className={styles.stats}><div><strong>{data.records.length.toLocaleString()}</strong><span>All scanned cards</span></div><div><strong>{data.records.filter(c=>c.ownership==='owned').length.toLocaleString()}</strong><span>Currently owned</span></div><div><strong>{data.records.filter(c=>c.listing.key==='not_listed').length.toLocaleString()}</strong><span>Not listed</span></div><div><strong>{data.records.filter(c=>c.listing.key==='listed').length.toLocaleString()}</strong><span>Listed for sale</span></div></div>
-  <p className={styles.sync} role="status">{data.syncedAt?`Scanner library last synced ${new Date(data.syncedAt).toLocaleString()}.`:'Awaiting the first scanner-library sync.'} {stale?'This snapshot may be out of date. Open eetee Scan on your Mac to sync new cards.':'New scans sync while eetee Scan is open and online.'}</p>
+  <p className={styles.sync} role="status">{data.syncedAt?`Scanner library last synced ${new Date(data.syncedAt).toLocaleString()}.`:'Awaiting the first scanner-library sync.'} {stale?'The last nightly sync is overdue. Check eetee Scan on your Mac.':'The Mac syncs overnight. Refresh to load saved changes.'}</p>
   <section className={styles.filters} aria-label="Inventory filters"><label className={styles.search}>Search all attributes<input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Try Tuten Optic Purple Shock or Tuten 2025 #272"/></label><label>Set<select value={set} onChange={e=>setSet(e.target.value)}><option value="">All sets</option>{sets.map(x=><option key={x}>{x}</option>)}</select></label><label>Parallel<select value={parallel} onChange={e=>setParallel(e.target.value)}><option value="">All parallels</option>{parallels.map(x=><option key={x}>{x}</option>)}</select></label><label>Exact card number<input value={number} onChange={e=>setNumber(e.target.value)} placeholder="e.g. 272"/></label><label>Listing status<select value={listing} onChange={e=>setListing(e.target.value)}><option value="">All listing statuses</option>{[['not_listed','Not listed'],['teamlot','Team Lots'],['listed','Listed for sale'],['draft','Listing draft'],['reserved','Reserved'],['sold','Sold'],['check','Check marketplace status'],['departed','Other / awaiting identification']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label><label>Ownership<select value={ownership} onChange={e=>setOwnership(e.target.value)}><option value="">All ownership statuses</option>{[...new Set(data.records.map(c=>c.ownership))].sort().map(x=><option key={x}>{x}</option>)}</select></label><button onClick={clear}>Clear filters</button></section>
   {error&&<p role="alert" className={styles.error}>{error}</p>}
   {departureFeedback&&!change&&<p role="status">{departureFeedback.message}</p>}

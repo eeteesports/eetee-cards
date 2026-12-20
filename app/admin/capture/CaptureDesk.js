@@ -17,7 +17,7 @@ async function api(action,data) {
  try {
   const r=await fetch('/api/admin/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...data}),signal:controller.signal})
   if(r.status===401)throw Error('Sign in again and reopen Capture on this device.')
-  if(r.status===503)throw Error('The cloud hasn’t confirmed receipt. Keep Capture open to retry, or download a backup.')
+  if(r.status===503)throw Error('The cloud hasn’t confirmed receipt. Retry the upload or download a backup.')
   const body=await r.json().catch(()=>{throw Error('Upload interrupted. Reconnect to resume.')})
   if(!r.ok)throw Error(body.error||'Upload failed.')
   return body
@@ -182,15 +182,14 @@ export default function CaptureDesk(){
   mounted.current=true
   localGet('captureReceipts').then(rows=>setRecent(rows||[])).catch(()=>{})
   const resume=()=>{retryQueue.current.clear();runQueue()}
-  const timer=setInterval(runQueue,8000)
   document.addEventListener('visibilitychange',resume)
   window.addEventListener('online',resume)
-  return()=>{mounted.current=false;clearInterval(timer);window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume)}
+  return()=>{mounted.current=false;window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume)}
  },[loaded])
  useEffect(()=>{if(loaded&&pending.length)runQueue()},[loaded,pending.length,session?.id])
  const stop=()=>{setCalibratingVn11(false);cameraRequest.current=null;stream.current?.getTracks().forEach(t=>t.stop());stream.current=null;clearLearning();setCamera(false)}
  useEffect(()=>{Promise.all([localGet('active'),localGet('paused')]).then(([s,paused])=>{setDrafts(paused||[]);current.current=s||null;setSession(s||null);setLoaded(true)}).catch(()=>{setError('Local photo storage is unavailable. Use a regular Safari tab and allow website storage.');setLoaded(false)});return()=>{cameraRequest.current=null;stream.current?.getTracks().forEach(t=>t.stop())}},[])
- useEffect(()=>{if(loaded&&session&&!session.finished)upload();const resume=event=>{if(!document.hidden)upload(!!event)};window.addEventListener('online',resume);document.addEventListener('visibilitychange',resume);const timer=setInterval(resume,15000);return()=>{window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume);clearInterval(timer)}},[loaded,session?.id])
+ useEffect(()=>{if(loaded&&session&&!session.finished)upload();const resume=event=>{if(!document.hidden)upload(!!event)};window.addEventListener('online',resume);document.addEventListener('visibilitychange',resume);return()=>{window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume)}},[loaded,session?.id])
  useEffect(()=>{const warn=e=>{if(pending.length||(current.current&&!current.current.finished)){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[pending.length])
  const selectedSet = hintOptions.releases[hints.release]
  const effectiveSport = selectedSet?.sport || hints.sport
@@ -526,7 +525,8 @@ export default function CaptureDesk(){
  return <section className={styles.desk}><header className={styles.heading}><div><h1>Capture</h1><p>Start a batch with your scanner, camera, or existing photos.</p></div><div className={styles.headingLinks} id="recent-batches"><a href="/admin/processing">View batch processing</a></div></header>
  {pending.length>0&&<section className={styles.uploadQueue} aria-label="Background uploads">
   <strong>{pending.length} {pending.length===1?'batch':'batches'} waiting for cloud receipt</strong>
-  <p>Keep Capture open. You can photograph another batch while these upload.</p>
+  <p>Keep Capture open while uploading. Received batches are processed overnight.</p>
+  <button type="button" onClick={()=>{retryQueue.current.clear();runQueue()}}>Retry pending batches</button>
   {pending.map(d=>{
    const n=d.cards.reduce((total,c)=>total+Number(!!c.front.received)+Number(!!c.back.received),0)
    return <div key={d.id}>
@@ -645,7 +645,7 @@ export default function CaptureDesk(){
   </div>
   <aside className={styles.instructions}>
    <h2>Finish batch</h2>
-   <p className={styles.notice}>{session.submitRequested?'Keep Capture open to retry automatically. This batch stays on this device until the server confirms receipt.':complete?'Finish saves the last voice hint and queues all photos. Start your next batch immediately.':'Save a front and back for each card. Pending photos stay on this device.'}</p>
+   <p className={styles.notice}>{session.submitRequested?'Select Retry finish to resume. This batch stays on this device until the server confirms receipt.':complete?'Finish saves the last voice hint and queues all photos. Start your next batch immediately.':'Save a front and back for each card. Pending photos stay on this device.'}</p>
    <button className={styles.primary} disabled={!complete || busy || voice.pending} onClick={() => finish(session.imagesOnly||false)}>{session.submitRequested?'Retry finish':'Finish session'}</button>
    {syncError && <p role="alert" className={styles.error}>{syncError}</p>}
    {!session.submitRequested&&received<photos.length&&<button disabled={busy} onClick={() => upload(true)}>Retry pending uploads</button>}

@@ -2,7 +2,7 @@
 
 import {useCallback, useEffect, useRef, useState} from 'react'
 
-export function useOwnerQueue(endpoint, refreshMs = 0) {
+export function useOwnerQueue(endpoint) {
  const [data, setData] = useState(null)
  const [error, setError] = useState('')
  const [loading, setLoading] = useState(true)
@@ -41,12 +41,10 @@ export function useOwnerQueue(endpoint, refreshMs = 0) {
  }, [endpoint])
  useEffect(() => {
   refresh()
-  const timer = refreshMs ? setInterval(() => { if (!document.hidden) refresh() }, refreshMs) : null
   return () => {
-   clearInterval(timer)
    inFlight.current?.abort()
    inFlight.current = null
   }
- }, [refresh, refreshMs])
+ }, [refresh])
  return {data, error, loading, refresh}
 }

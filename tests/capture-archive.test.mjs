@@ -161,3 +161,32 @@ test('a separate closing clip supplies batch context without attaching speech to
  for(const c of cards)assert.equal(await speechCandidate(files,batch.id,c.id),
   'Closing note (batch context only, verify details on this copy) Look for checkerboards')
 })
+
+test('nightly voice processing consumes multiple slices once in the same run',async t=>{
+ const {files}=fixture(t),calls=[]
+ const batch={id:randomUUID(),clips:[{id:randomUUID(),start:0}],cards:[{id:randomUUID(),frontAt:100,backAt:60000}]}
+ const decode=async(f,b,c,offset)=>{calls.push(offset);return {seconds:25,more:offset<50,segments:[]}}
+ assert.equal(await prepareSpeech(files,batch,decode,Date.now()+60000),true)
+ assert.deepEqual(calls,[0,25,50])
+})
+
+test('one nightly import handles several finished batches without rechecking empty storage',async t=>{
+ const {db,files}=fixture(t),store=captureStore(db,files)
+ const bytes=await sharp({create:{width:550,height:650,channels:3,background:'white'}}).jpeg().toBuffer()
+ const local=new Map()
+ const io={api:(action,data)=>store[action](data),get:key=>local.get(key),progress:()=>{}}
+ const photo=()=>{
+  const id=randomUUID()
+  local.set('asset:'+id,{blob:new Blob([bytes])})
+  return {id,bytes:bytes.length,sha256:hash(bytes),mime:'image/jpeg',capturedAt:78}
+ }
+ for(let i=0;i<3;i++){
+  let s={id:randomUUID(),name:'Nightly test',hints:'',cards:[{id:randomUUID(),front:photo(),back:photo()}]}
+  await store.create(s)
+  while(nextPhoto(s.cards))s=applyReceipt(s,await sendPhoto(s.id,nextPhoto(s.cards),io))
+  await confirmBatch(s,io)
+ }
+ await store.enqueueReceived(prepareSpeech,Date.now()+60000)
+ assert.equal((await db.execute('SELECT COUNT(*) n FROM capture_preparation_jobs')).rows[0].n,3)
+ assert.equal(await store.drain(),0)
+})

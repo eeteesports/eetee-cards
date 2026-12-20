@@ -30,7 +30,7 @@ export default async function Health(){
  return <main className={styles.board}>
   <header><div><small>OPERATIONS &nbsp; / &nbsp; OWNER ONLY</small><h1>System Health</h1></div><a href="/admin/health">Refresh</a></header>
   <div className={styles.live}><strong>{online?'Database connected':'Live check unavailable'}</strong>
-  <span>Inventory sync · {stamp(sync)} {sync&&Date.now()-Date.parse(sync)>600000?' · Check scanner':''}</span>
+  <span>Nightly inventory sync · {stamp(sync)} {sync&&Date.now()-Date.parse(sync)>36*3600000?' · Check scanner':''}</span>
   <span>{!activity?'Screening unavailable':activity.images!==activity.screened?'Image check pending':'Last full image check · '+stamp(activity.last_pass)}</span></div>
   <p>Connection and sync are checked on load. Usage figures show the latest saved readings.</p>
   <div className={styles.grid}>

@@ -133,7 +133,7 @@ export default async function SalesPage({ searchParams }) {
     failed = true
   }
   const now = Date.now()
-  const stale = snapshot && now - Date.parse(snapshot.checkedAt) > 35 * 60000
+  const stale = snapshot && now - Date.parse(snapshot.checkedAt) > 36 * 3600000
   const orders = (snapshot?.orders || []).slice().sort((a, b) => b.created.localeCompare(a.created))
   const filtered = orders.filter(order => {
     if (filter === 'ship') return canShip(order)
@@ -146,7 +146,7 @@ export default async function SalesPage({ searchParams }) {
       <header className={panel}>
         <h1 className="text-3xl font-bold">eBay Sales</h1>
         <p className="mt-2 text-slate-300">
-          {snapshot ? 'Last successful orders and inventory sync ' + formatDate.format(new Date(snapshot.checkedAt)) + ' ET'
+          {snapshot ? 'Last successful orders and inventory sync (nightly) ' + formatDate.format(new Date(snapshot.checkedAt)) + ' ET'
             : failed ? 'Sales could not load. Refresh to retry.' : 'Waiting for the first successful eBay sync.'}
         </p>
         {stale && <p className="mt-2 text-amber-300" role="status">Sync is behind. New sales and changes may be missing.</p>}
