@@ -139,7 +139,9 @@ export default function IdentificationCheck({item,refresh}) {
     <button type="button" className={styles.save} onClick={()=>run(confirm)}>Save details</button>
    </>}
    {missing&&<p>Missing {item.front?'back':'front'} photo. The copy stays out of Ready until both sides are available.</p>}
-   {!!small.length&&<p>Choose a JPEG of this exact copy, at least 500 pixels on the long edge. Large photos resize automatically and location data is removed. Compare each preview before saving.</p>}
+   {item.checks.unavailable?.length>0&&<p>Couldn’t read the {item.checks.unavailable.join(' and ')} photo. Refresh to retry before taking another photo.</p>}
+   {item.checks.pair&&<p>The front and back are identical. Replace the incorrect side before listing.</p>}
+   {!!small.length&&<p>The {small.join(' and ')} {small.length===1?'photo is':'photos are'} too small. Use a larger original or retake just {small.length===1?'this side':'these sides'}. Choose a JPEG of this exact copy, at least 500 pixels on the long edge. Large photos resize automatically and location data is removed. Compare each preview before saving.</p>}
    {small.map(side=><ScanField key={side} item={item} side={side} run={run} clearError={setError}/>)}
    {condition&&!fields.length&&<Condition item={item} run={run} busy={busy}/>}
    {busy&&<p role="status">Working…</p>}

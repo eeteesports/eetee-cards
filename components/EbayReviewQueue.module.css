@@ -115,3 +115,8 @@
  .formats button{padding-inline:3px}
 }
 .peek{position:fixed;z-index:10000;pointer-events:none;object-fit:contain;width:auto;height:auto;border:5px solid white;border-radius:9px;box-shadow:0 6px 36px #112e2470;background:white}
+.duplicate{margin-top:12px;padding:10px 14px;background:#fff4df;color:#67390a;border-radius:8px}
+.duplicate legend{font-weight:700;padding:0 4px}
+.duplicate a,.duplicate label{display:block;margin:6px 0;cursor:pointer}
+.duplicate a{text-decoration:underline;font-size:14px}
+.duplicate input{accent-color:#126b4e}

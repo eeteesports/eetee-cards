@@ -117,6 +117,26 @@ function Correction({item,refresh,onResolved}) {
   }catch(err){setError(err.message||'Save failed. Please retry.')}
   finally{setBusy(false)}
  }
+ if(action==='publication'){
+  const held=item.state==='fee'
+  async function release(){
+   setBusy(true)
+   try{
+    const r=await fetch('/api/admin/ebay-queue',{method:'POST',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({action:'release',id:cardId,job:item.job})})
+    if(!r.ok)throw Error((await r.json()).error)
+    await refresh()
+    window.dispatchEvent(new Event('eetee-workflow-updated'))
+   }catch(e){setError(e.message)}finally{setBusy(false)}
+  }
+  return <article className={styles.panel}>
+   <h2>{item.label}</h2>
+   <p>{held?'Held before submission.':item.state==='receipt'?'Already published. Check the eBay account ledger.':'Check Seller Hub. This copy remains reserved.'} {item.message}</p>
+   {held?<button type="button" disabled={busy} onClick={release}>Return to Ready without publishing</button>:
+    <a href="https://www.ebay.com/sh/lst/active" target="_blank" rel="noreferrer">Open Seller Hub</a>}
+   {error&&<p role="alert">{error}</p>}
+  </article>
+ }
  if(action==='identification')return <IdentificationCheck item={item} refresh={refresh}/>
  const links=<div className={styles.actions}>
   <button type="button" disabled={busy} onClick={openEditor}>{action==='crop-reviewed'?'Edit photos':'Open exact card'}</button>

@@ -5,8 +5,8 @@ import {lotAmount,lotTeam} from '../lib/teamLotTerms.mjs'
 import proTeams from '../data/team-logos.json'
 import {createPortal} from 'react-dom'
 import QueuePhotoEditor from './QueuePhotoEditor'
-import ListingFees from './ListingFees'
-import {feeNotice} from '../lib/sellerCapacity.mjs'
+import {publicationRequest} from '../lib/readyPublication.mjs'
+import {titleKey as matchKey} from '../lib/listingDuplicates.mjs'
 import Composer from './ListingComposer'
 import {auctionInstant,destination,destinations,easternTime,holding,initialTerms,parallelLabel,readyBadges,readyTitle,termsError} from '../lib/readyTerms.mjs'
 import {matches,normalize} from '../lib/inventoryLookup.mjs'
@@ -25,7 +25,7 @@ const formats=[['fixed','Buy It Now'],['auction','Auction'],['teamlot','Team Lot
 const without=(obj,ids)=>Object.fromEntries(Object.entries(obj).filter(([id])=>!ids.has(id)))
 const dateLabel=iso=>new Date(iso).toLocaleString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' ET'
 async function request(url,body) {
- const r=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'})
+ const r=await fetch(url,body?{method:'POST',keepalive:body.action==='run',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'})
  const data=await r.json()
  if(!r.ok)throw Error(data.error||'Could not verify this change. Refresh to check its status.')
  return data
@@ -34,6 +34,22 @@ async function request(url,body) {
 async function prepare(card,terms) {
  const problem=termsError(terms)
  if(problem)throw Error(problem)
+ const kind=destination(terms),auction=kind==='auction'
+ const price=holding(kind)?null:Number(kind==='teamlot'?lotAmount(terms):auction?terms.bid:terms.bin)
+ const title=terms.title.trim()||card.title
+ const team=kind==='teamlot'?lotTeam(card,title,Object.keys(proTeams)):null
+ if(kind==='teamlot'&&!team)throw Error('Confirm the team in the card details first.')
+ const summary={card,terms,kind,price,title,team}
+ if(['ebay','auction','both','site'].includes(kind)){
+  // An edited title must not wait on a live seller query. The worker
+  // checks it again and returns any new matches to the top of Ready.
+  const matches=matchKey(title)===matchKey(card.title)?card.matches||[]:kind==='site'?
+   (await request(endpoint+'?'+new URLSearchParams({duplicates:'1',cardId:card.id,title}))).matches:[]
+  if(matches.some(m=>m.sameCopy))throw Error('This physical copy is already listed or scheduled.')
+  summary.matches=matches
+  if(kind!=='site')return {...summary,queued:true,data:{duration:terms.duration,bestOfferEnabled:terms.offers,
+    startAt:auction&&terms.startMode==='scheduled'?auctionInstant(terms.startAt):null}}
+ }
  const detail=await request(endpoint+'?'+new URLSearchParams({cardId:card.id}))
  const {draft,sourceRevision,availabilityError}=detail
  if(availabilityError)throw Error(availabilityError)
@@ -41,42 +57,19 @@ async function prepare(card,terms) {
  if(changed || card.revision!==detail.card.revision || (detail.card.decision?.revision||0)!==card.decisionRevision ||
     !['draft','verified'].includes(draft.status) || draft.revision!==(card.listingTerms?.revision||0))
    throw Error('Card or draft changed. Refresh and review it again.')
- const kind=destination(terms),auction=kind==='auction'
- const price=holding(kind)?null:Number(kind==='teamlot'?lotAmount(terms):auction?terms.bid:terms.bin)
- const title=terms.title.trim()||card.title
- const team=kind==='teamlot'?lotTeam(detail.card.metadata,title,Object.keys(proTeams)):null
- if(kind==='teamlot'&&!team)throw Error('Confirm the team in the card details first.')
- const summary={card,terms,kind,price,title,team}
- if(kind==='site'||kind==='teamlot'||holding(kind))return {...summary,local:{
-   action:'decide',kind,price,title,cardId:card.id,revision:draft.revision,decisionRevision:card.decisionRevision,sourceRevision,
- }}
- const base=draft.data
- if(detail.sourceChanged && !detail.refreshed)throw Error('This draft has older card details. Check the eBay draft before saving.')
- const ground=(auction||price>20)&&base.shippingProfileId==='271539890012'
- const data={
-  ...base,title,duplicateAcknowledged:title===base.title?base.duplicateAcknowledged:[],format:terms.format,price,duration:terms.duration,includeStorefront:kind==='both',
-  ...(base.format!==terms.format?{paymentPolicySelection:'automatic'}:{}),
-  ...(auction?{bestOfferEnabled:terms.offers}:{}),
-  ...(ground?{shippingProfileId:'271651693012',package:{...base.package,height:2,weightOz:5}}:{}),
-  startMode:auction?terms.startMode:'',
-  startAt:auction&&terms.startMode==='scheduled'?auctionInstant(terms.startAt):'',
-  priceSource:auction?'Starting bid set in Ready':'Buy It Now price confirmed in Ready',
-  checks:{images:false,identity:true,copy:true,attributes:true,terms:true},
- }
- const saved=await request(endpoint,{action:'save',cardId:card.id,revision:draft.revision,sourceRevision,data})
- const checked=await request(endpoint,{action:'verify',id:saved.id,revision:saved.revision})
- return {...summary,data:saved.data,checked}
+ return {...summary,local:{action:'decide',kind,price,title,cardId:card.id,revision:draft.revision,
+  decisionRevision:card.decisionRevision,sourceRevision}}
 }
 
-async function applyChoice({checked,local,terms}) {
+async function applyChoice({local,terms,matches=[]}){
  const problem=termsError(terms)
  if(problem)throw Error(problem)
- const result=await request(endpoint,local?{...local,confirmed:true}:
-   {action:'publish',id:checked.id,revision:checked.revision,confirmed:true})
- if(local ? result.cardId!==local.cardId||result.kind!==local.kind : result.status!=='published')
-  throw Error('Confirmation unavailable. Refresh before retrying.')
+ const result=await request(endpoint,{...local,confirmed:true,acknowledged:matches.map(m=>m.id)})
+ if(result.cardId!==local.cardId||result.kind!==local.kind)throw Error('Refresh before retrying.')
  return result
 }
+
+const queueAction=body=>request('/api/admin/ebay-queue',body)
 
 async function each(items,work) {
  const results=[]
@@ -135,11 +128,13 @@ function Failures({items}){
  return items.length>0?<div role="alert" className={styles.error}>{items.map(f=><p key={f.id}><strong>{f.title}</strong> · {f.stage} · {f.error}</p>)}</div>:null
 }
 function Confirmation({entries,failed,busy,publish,close}) {
- const ebay=entries.filter(e=>e.checked)
+ const ebay=entries.filter(e=>e.queued)
+ const [answers,setAnswers]=useState({})
+ const pending=entries.some(e=>e.matches?.length&&!answers[e.card.id])
+ const accepted=entries.filter(e=>answers[e.card.id]!=='skip')
  const kept=entries.filter(e=>holding(e.kind)).length
- const [pending,setPending]=useState(!!ebay.length)
  const lots=entries.filter(e=>e.kind==='teamlot').length
- const saleCount=entries.length-kept-lots
+ const saleCount=accepted.length-kept-lots
  const label=[saleCount?'Publish '+saleCount:'',lots?'Move '+lots+' to Team Lots':'',kept?'Keep '+kept:''].filter(Boolean).join(' · ')
  return <Dialog name="Confirm decisions" close={close} busy={busy} wide>
   <h2>Confirm decisions</h2>
@@ -147,17 +142,22 @@ function Confirmation({entries,failed,busy,publish,close}) {
   {entries.some(e=>e.kind==='both')&&<p>Cards listed in both places appear on eetee.cards with a Buy on eBay link. Each copy has one checkout.</p>}
   {kept>0&&<p>Kept cards stay in inventory and are removed from sale on eetee.cards.</p>}
   {lots>0&&<p>Team Lots keeps these cards in inventory at the prices below. They won’t be listed individually.</p>}
-  <ul className={styles.summary}>{entries.map(({card,kind,price,title,data,checked,team})=>
+  <ul className={styles.summary}>{[...entries].sort((a,b)=>(b.matches?.length||0)-(a.matches?.length||0)).map(({card,kind,price,title,data,matches,team})=>
    <li key={card.id}><strong>{title}</strong><div>{destinations[kind]}
     {kind==='teamlot'?' · '+team+' · '+money(price):kind==='auction'?' · '+data.duration+' days · '+money(price)+' starting bid · '+(data.startAt?dateLabel(data.startAt):'Start immediately')+' · Offers '+(data.bestOfferEnabled?'on':'off'):price!=null?' · Buy It Now '+money(price):''}
    </div>
-   {data&&<small>{data.shippingProfileId==='271651693012'?'USPS Ground Advantage':'Selected shipping policy'}</small>}
-   {checked?.warnings?.length>0&&<details><summary>eBay validation notes</summary>{checked.warnings.map((warning,i)=><p key={i}>{warning}</p>)}</details>}
+   {!!matches?.length&&<fieldset className={styles.duplicate} disabled={busy}>
+    <legend>You already have this card listed. Is this a different copy?</legend>
+    {matches.map(m=><a key={m.id} href={'https://www.ebay.com/itm/'+m.id} target="_blank" rel="noreferrer">{m.title} · {m.id} ↗</a>)}
+    <label><input type="radio" name={card.id} checked={answers[card.id]==='yes'} onChange={()=>setAnswers(v=>({...v,[card.id]:'yes'}))}/>
+      {kind==='both'||kind==='ebay'?' Yes, this is a separate, distinguishable copy for a new listing.':' Yes, this is a separate physical copy.'}</label>
+    <label><input type="radio" name={card.id} checked={answers[card.id]==='skip'} onChange={()=>setAnswers(v=>({...v,[card.id]:'skip'}))}/> Skip this card and keep it in Ready</label>
+   </fieldset>}
   </li>)}</ul>
-  {ebay.length>0&&<ListingFees rows={ebay.map(e=>({...e.checked,data:e.data}))} busy={busy} onPending={setPending}/>}
+  {ebay.length>0&&<p>eBay checks run in the background. Listings with a positive fee quote stop in Flagged. If eBay can’t confirm your limits, the card stays in Ready.</p>}
   <div className={styles.actions}>
    <button disabled={busy} onClick={close}>Back to edit</button>
-   <button className={styles.primary} disabled={busy||pending} onClick={publish}>{busy?'Saving…':label}</button>
+   <button className={styles.primary} disabled={busy||pending} onClick={()=>publish(accepted)}>{busy?'Saving…':label||'Keep in Ready'}</button>
   </div>
  </Dialog>
 }
@@ -221,6 +221,8 @@ function ReadyRow({item,terms,selected,disabled,update,toggle,open,error}) {
    {!lot&&item.priceBasis&&<div className={styles.basis}>{money(item.suggestedPrice)} suggested · {item.priceBasis}</div>}
    {fixed&&!terms.bin&&item.priceNote&&<small>{item.priceNote}</small>}
    {item.listingTerms&&!lot&&<small>Saved draft</small>}
+   {item.matches?.length>0&&<p className={styles.error}>Existing eBay listing · Confirm a separate copy in Review decisions.</p>}
+   {item.feedback&&!item.matches?.length&&<p className={styles.error}>{item.feedback}</p>}
   </div>
   <div className={styles.decision}>
    <div role="group" className={styles.formats} aria-label={'Listing format for '+item.player}>
@@ -263,6 +265,9 @@ export default function EbayReviewQueue({query}) {
  const [search,setSearch]=useState(query.q)
  const [batch,setBatch]=useState(query.batch)
  const [combined,setCombined]=useState([])
+ const [jobs,setJobs]=useState([])
+ const [outcomes,setOutcomes]=useState([])
+ const queuedIds=useRef(new Set())
  const [filter,setFilter]=useState('all')
  const [selected,setSelected]=useState({})
  const [edits,setEdits]=useState({})
@@ -275,15 +280,18 @@ export default function EbayReviewQueue({query}) {
  const [modal,setModal]=useState(null)
  const editor=useRef()
  const fetchNumber=useRef(0)
- const load=useCallback(async()=>{
+ const load=useCallback(async(quiet=false)=>{
   const index=++fetchNumber.current
-  setLoading(true)
+  if(quiet!==true)setLoading(true)
   try{
    const response=await request('/api/admin/ebay-queue')
    if(index!==fetchNumber.current)return
    setPricing(response.pricing||[])
    setCombined(response.combined||[])
-   const records=response.cards.filter(c=>toList(c)&&!c.externalListing&&!c.checks)
+   const received=response.jobs||[]
+   const currentIds=new Set(received.map(j=>j.id))
+   setJobs(prev=>[...received,...prev.filter(j=>queuedIds.current.has(j.id)&&!currentIds.has(j.id))])
+   const records=response.cards.filter(c=>!queuedIds.current.has(c.id)&&toList(c)&&!c.externalListing&&!c.checks)
    const recovered={}
    try{
     for(const card of records){
@@ -342,32 +350,73 @@ export default function EbayReviewQueue({query}) {
    setFailures(failed.map(({item,error})=>({id:item.id,title:terms(item).title||item.title,error,stage:'Excluded from submission'})))
    setVerified(valid)
    setMessage('')
-   if(results.some(r=>r.value?.checked||r.error))await load()
+
   }finally{setBusy(false)}
  }
- async function publish(){
+ async function runBatch(batchId,submitted){
+  try{
+   let next
+   do{
+    next=await queueAction({action:'run',batch:batchId})
+    const ids=new Set(next.summary.map(j=>j.id))
+    for(const id of ids)queuedIds.current.delete(id)
+    setJobs(prev=>prev.filter(j=>!ids.has(j.id)))
+    setOutcomes(prev=>[...next.summary,...prev.filter(j=>!ids.has(j.id))].slice(0,200))
+   }while(next.more&&next.summary.length)
+  }catch{
+   setMessage('Background work may still be running. Refresh to see saved results. Unstarted listings remain queued for the nightly run.')
+  }finally{
+   for(const item of submitted)queuedIds.current.delete(item.id)
+   await load(true)
+   window.dispatchEvent(new Event('eetee-workflow-updated'))
+  }
+ }
+ async function publish(accepted){
   if(busy||!verified.length)return
   setBusy(true)
+  const remote=accepted.filter(e=>e.queued)
+  const local=accepted.filter(e=>e.local)
+  const failures=verified.filter(e=>!accepted.includes(e)).map(e=>({id:e.card.id,title:e.title,error:'Kept in Ready',stage:'Skipped'}))
+  const ids=new Set()
   try{
-   const results=await each(verified,applyChoice)
-   const done=results.filter(r=>r.value)
-   const ids=new Set(done.map(r=>r.item.card.id))
-   for(const {item} of done)try{sessionStorage.removeItem(titleKey(item.card))}catch{}
-   const kept=done.filter(r=>holding(r.item.kind)).length
-   const lots=done.filter(r=>r.item.kind==='teamlot').length
-   const active=done.length-kept-lots
-   const failed=results.filter(r=>r.error)
-   setFailures(prev=>prev.concat(failed.map(({item,error})=>({id:item.card.id,title:item.title,error,stage:'Submission unconfirmed. Check status before retrying'}))))
-   const receipts=done.filter(r=>r.item.checked).map(r=>r.value)
-   setSelected(prev=>without(prev,ids));setEdits(prev=>without(prev,ids))
+   if(remote.length){
+    const items=remote.map(e=>publicationRequest(e.card,e.terms,e.matches))
+    try{
+     const queued=await queueAction({action:'enqueue',items,confirmed:true})
+     const pending=[]
+     for(const e of remote){
+      if(queued.accepted.includes(e.card.id)){
+       ids.add(e.card.id)
+       pending.push({id:e.card.id,title:e.title,state:'queued'})
+      }else failures.push({id:e.card.id,title:e.title,stage:'Excluded',error:'Already queued or held. Refresh to check status.'})
+     }
+     setJobs(prev=>[...prev.filter(j=>!ids.has(j.id)),...pending])
+     setOutcomes(prev=>prev.filter(j=>!ids.has(j.id)))
+     for(const item of pending)queuedIds.current.add(item.id)
+     if(pending.length)void runBatch(queued.batch,pending)
+    }catch(e){
+     for(const item of remote)failures.push({id:item.card.id,title:item.title,stage:'Queue receipt unavailable',error:e.message})
+    }
+   }
+   const results=await each(local,applyChoice)
+   for(const {item,value,error} of results){
+    if(value)ids.add(item.card.id)
+    else failures.push({id:item.card.id,title:item.title,stage:'Decision unconfirmed',error})
+   }
+   for(const e of accepted)if(ids.has(e.card.id))try{sessionStorage.removeItem(titleKey(e.card))}catch{}
    setCards(prev=>prev.filter(c=>!ids.has(c.id)))
-   setErrors(prev=>({...prev,...Object.fromEntries(failed.map(r=>[r.item.card.id,r.error]))}))
+   setSelected(prev=>without(prev,new Set(verified.map(e=>e.card.id))))
+   setEdits(prev=>without(prev,ids))
    setVerified([])
-   setMessage([receipts.length?feeNotice(receipts,null,true):'',active?active+' moved to Active':'',lots?lots+' moved to Team Lots':'',kept?kept+' kept in inventory':'',failed.length?failed.length+' could not be confirmed. Check status before retrying.':''].filter(Boolean).join(' · '))
-   await load()
-   window.dispatchEvent(new Event('eetee-workflow-updated'))
+   setFailures(prev=>[...prev,...failures])
+   const done=results.filter(r=>r.value).length
+   setMessage(done?done+' inventory or site decisions saved.':'')
+   window.dispatchEvent(new CustomEvent('eetee-workflow-updated',{detail:{counts:{ready:cards.length-ids.size},refresh:!!done}}))
+   if(failures.some(f=>f.stage!=='Skipped'))void load(true)
   }finally{setBusy(false)}
  }
+ const running=jobs.filter(j=>['queued','running'].includes(j.state))
+ const heldJobs=jobs.filter(j=>['fee','receipt','uncertain'].includes(j.state))
  async function closeDetail(){
   if(busy)return
   setBusy(true)
@@ -380,6 +429,13 @@ export default function EbayReviewQueue({query}) {
    <div><h1>Ready <span>{cards.length}</span></h1><p>Choose a sale format, move cards to Team Lots, or keep them. Photos are checked automatically.</p></div>
    <button onClick={load} disabled={loading||busy}>{loading?'Loading…':'Refresh'}</button>
   </div>
+  {running.length>0&&<details className={styles.notice}><summary role="status">{running.length} queued or publishing in the background · Keep reviewing</summary>
+   {running.map(j=><p key={j.id}>{j.title}</p>)}</details>}
+  {heldJobs.length>0&&<p className={styles.error}><a href="/admin/flagged"><u>{heldJobs.length} publication checks in Flagged</u></a></p>}
+  {outcomes.length>0&&<details open={outcomes.some(j=>j.state!=='done')} className={styles.notice}>
+   <summary>{outcomes.filter(j=>j.state==='done').length} published · {outcomes.filter(j=>j.state!=='done').length} need attention</summary>
+   {outcomes.map(j=><p key={j.id}>{j.title} · {j.state==='done'?'Published':j.message}</p>)}
+  </details>}
   {additions.length>0&&<details>
    <summary>{additions.length} {additions.length===1?'card was':'cards were'} added to existing eBay listings in the past 7 days</summary>
    <ul>{additions.map((c,i)=><li key={i}><a href={'https://www.ebay.com/itm/'+c.item} target="_blank" rel="noreferrer">{c.title}</a> · Quantity after update {c.quantity} · ${Number(c.price).toFixed(2)} each</li>)}</ul>

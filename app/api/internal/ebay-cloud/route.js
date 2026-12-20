@@ -6,7 +6,9 @@ import { getTurso } from '@/lib/db'
 import { sellerToken } from '@/lib/listingEbay'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 60
+import {recoverJobs} from '@/lib/readyJobs.mjs'
+import {processReadyBatch} from '@/lib/listingStore'
+export const maxDuration = 300
 const api = 'https://api.ebay.com'
 const day = 86400000
 const orderId = /^(\d{2}-\d{5}-\d{5}|\d+!\d+)$/
@@ -202,7 +204,10 @@ export async function GET(request) {
   if (!shadow && process.env.EBAY_CLOUD_WRITER!=='enabled') return response({error:'Cloud writer is disabled'},503)
   try {
     const result=await run({shadow})
-    if (!shadow) console.info('eBay cloud reconciliation completed',result)
+    if (!shadow) {
+      console.info('eBay cloud reconciliation completed',result)
+      if(await recoverJobs(getTurso()))await processReadyBatch(null,{limit:12,until:Date.now()+140000})
+    }
     return response(result)
   }
   catch(error) { console.error('ebay-cloud reconciliation:',error.message); return response({error:'Cloud reconciliation failed'},503) }

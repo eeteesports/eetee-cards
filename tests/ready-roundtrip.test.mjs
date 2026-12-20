@@ -28,6 +28,7 @@ test('Flags → Ready → Inventory, storefront or eBay preserves title, scope a
  const original=global.fetch
  const calls=[]
  const published=[]
+ let simulate=false,charge=false
  global.fetch=async(url,options)=>{
   assert.ok(String(url).startsWith('https://api.ebay.com/')||String(url).startsWith('https://apim.ebay.com/'))
   if(String(url).includes('create_image_from_file'))return Response.json({imageUrl:'https://i.ebayimg.com/test.jpg'})
@@ -35,10 +36,17 @@ test('Flags → Ready → Inventory, storefront or eBay preserves title, scope a
   calls.push({call,xml:options.body})
   let xml=''
   if(call==='GetMyeBaySelling')xml='<ActiveList><ItemArray>'+published.map(i=>'<Item><ItemID>'+i.id+'</ItemID><ListingType>FixedPriceItem</ListingType><SellingStatus><CurrentPrice currencyID="USD">12.49</CurrentPrice></SellingStatus></Item>').join('')+'</ItemArray></ActiveList>'
+  if(call==='GetUser')xml='<User><UserSubscription>EBayStoreBasic</UserSubscription></User>'
+  if(simulate){
+   const fee=(name,amount)=>'<Fee><Name>'+name+'</Name><Fee currencyID="USD">'+amount+'</Fee><PromotionalDiscount currencyID="USD">'+(charge?0:.25)+'</PromotionalDiscount></Fee>'
+   if(call==='GetAccount'||call==='GetSellerList')xml='<PaginationResult><TotalNumberOfPages>0</TotalNumberOfPages></PaginationResult>'
+   if(call==='GetMyeBaySelling')xml='<ActiveList><ItemArray><Item><ItemID>123456789012</ItemID><Title>Second copy</Title></Item></ItemArray></ActiveList><Summary><QuantityLimitRemaining>1000</QuantityLimitRemaining><AmountLimitRemaining currencyID="USD">5000</AmountLimitRemaining></Summary>'
+   if(call.includes('Add')){const n=call.startsWith('Verify')?.25:0;xml='<Fees>'+fee('InsertionFee',n)+fee('ListingFee',n)+'</Fees>'}
+  }
   if(['AddItem','AddFixedPriceItem'].includes(call)) {
    const id=String(123000000000+published.length)
    published.push({id})
-   xml='<ItemID>'+id+'</ItemID>'
+   xml+='<ItemID>'+id+'</ItemID>'
   }
   return new Response('<'+call+'Response><Ack>Success</Ack>'+xml+'</'+call+'Response>')
  }
@@ -200,5 +208,43 @@ test('Flags → Ready → Inventory, storefront or eBay preserves title, scope a
  const other=await local('teamlot',ids.price)
  assert.equal((await decideListing({...other,price:3.25})).price,3.25)
  assert.equal((await inv(ids.price)).askingPrice,3.25)
+ // A small inventory preview can slip past the prepared-photo dimension table.
+ const tiny=await sharp(jpeg).resize({height:360}).jpeg().toBuffer()
+ async function replacePhoto(bytes){
+  await db.execute({sql:"UPDATE inventory_lookup_images SET data=?,hash=? WHERE copy_id='test-locked' AND side='front'",args:[bytes.toString('base64'),sha(bytes)]})
+  await db.execute({sql:"UPDATE inventory_lookup_copies SET data=json_set(data,'$.images.front',?) WHERE copy_id='test-locked'",args:[sha(bytes)]})
+ }
+ await db.execute({sql:"DELETE FROM storefront_copy_locks WHERE copy_id=?",args:[ids.locked]})
+ await replacePhoto(tiny)
+ assert.deepEqual((await ebayQueue()).flagged.find(c=>c.id===ids.locked).checks.small,['front'])
+ await replacePhoto(jpeg)
+ const {enqueue,returnToReady}=await import('../lib/readyJobs.mjs')
+ const {publicationRequest}=await import('../lib/readyPublication.mjs')
+ const {processReadyBatch}=await import('../lib/listingStore.js')
+ const {initialTerms}=await import('../lib/readyTerms.mjs')
+ simulate=true
+ async function submit(ack=[]){
+  const c=(await ebayQueue()).cards.find(c=>c.id===ids.locked)
+  const input=publicationRequest(c,{...initialTerms(c),title:'Second copy',bin:'6.49'},ack)
+  const n=calls.length
+  const {batch}=await enqueue(db,{confirmed:true,items:[input]})
+  assert.equal(calls.length,n)
+  assert.ok(!(await ebayQueue()).cards.some(c=>c.id===ids.locked))
+  return (await processReadyBatch(batch)).summary[0]
+ }
+ const duplicate=await submit()
+ assert.equal(duplicate.state,'duplicate',duplicate.message)
+ assert.equal(duplicate.matches[0].id,'123456789012')
+ charge=true
+ const blocked=await submit(duplicate.matches)
+ assert.equal(blocked.state,'fee',blocked.message)
+ assert.equal(published.length,3)
+ const flagged=(await ebayQueue()).flagged.find(c=>c.id===ids.locked)
+ assert.equal(flagged.action,'publication')
+ await returnToReady(db,flagged)
+ charge=false
+ const allowed=await submit(duplicate.matches)
+ assert.equal(allowed.state,'done',allowed.message)
+ assert.equal(published.length,4)
  db.close()
 })
