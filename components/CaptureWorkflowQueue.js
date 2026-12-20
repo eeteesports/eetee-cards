@@ -72,7 +72,7 @@ function Batch({batch}) {
      {new Date(batch.createdAt).toLocaleDateString()}
     </time>
    </header>
-   {batch.queued && <p role="status">All {batch.imagesReceived} photos verified in private storage. Processing will start automatically when the database is available.</p>}
+   {batch.queued && <p role="status">All {batch.imagesReceived} photos verified in private storage. Processing runs overnight.</p>}
    {batch.captureOpen ? <p>{batch.imagesReceived} images received <span className={styles.note}>· Capture open</span></p> : (
     <>
      {batch.hasVoice&&<div className={styles.actions}><button aria-expanded={voiceOpen} onClick={()=>setVoiceOpen(!voiceOpen)}>{voiceOpen?'Hide voice hints':'View voice hints'}</button></div>}
@@ -152,7 +152,7 @@ function Correction({item,refresh,onResolved}) {
 
 export default function CaptureWorkflowQueue({mode, batch = ''}) {
  const flagged = mode === 'flagged'
- const {data,error,loading,refresh} = useOwnerQueue(flagged ? '/api/admin/workflow?view=' + (batch ? 'batch-flags' : 'flagged') : '/api/admin/workflow', 20000)
+ const {data,error,loading,refresh} = useOwnerQueue(flagged ? '/api/admin/workflow?view=' + (batch ? 'batch-flags' : 'flagged') : '/api/admin/workflow')
  const [saved,setSaved]=useState({})
  const [notice,setNotice]=useState('')
  const remaining=data?.issues.filter(item=>!item.revision||saved[item.copyId]!==item.revision)
@@ -181,7 +181,7 @@ export default function CaptureWorkflowQueue({mode, batch = ''}) {
   <section className={styles.page}>
    <header className={styles.heading}>
     <div><h1>{flagged ? 'Flagged' : 'Processing'}</h1>
-     <p>{flagged ? 'Check the photos, confirm or correct the highlighted details, then save.' : 'Track finished web capture batches from receipt through inventory and pricing.'}</p>
+     <p>{flagged ? 'Check the photos, confirm or correct the highlighted details, then save.' : 'Finished batches are processed overnight. Select Refresh to see the latest results.'}</p>
     </div>
     <div className={styles.actions}>
      <Link href={flagged ? '/admin/ready' : '/admin/capture'}>{flagged ? 'Go to Ready' : 'Capture cards'}</Link>

@@ -1,7 +1,7 @@
 {
   "framework": "nextjs",
   "crons": [
-    { "path": "/api/internal/ebay-cloud", "schedule": "*/15 * * * *" },
-    { "path": "/api/internal/capture-processing", "schedule": "* * * * *" }
+    { "path": "/api/internal/ebay-cloud", "schedule": "0 5 * * *" },
+    { "path": "/api/internal/capture-processing", "schedule": "15 7 * * *" }
   ]
 }
