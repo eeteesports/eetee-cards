@@ -46,6 +46,11 @@
 .badges span[data-badge=MEM]{background:#f2e0e4;color:#86334e}
 .parallel,.basis,.identity small{font-size:12px;margin-top:5px;display:block}
 .parallel{font-weight:650;color:#155940}
+.basis b{color:var(--green);font-size:13px}
+.comps{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 12px;margin-top:3px}
+.comps a,.comps summary{color:var(--green);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.comps details[open]{flex-basis:100%}
+.comps details a{display:inline-block;margin:4px 10px 0 0}
 .parallel span,.basis,.identity small{color:var(--muted);font-weight:450}
 .parallel span{margin-right:5px}
 .decision{min-width:0}

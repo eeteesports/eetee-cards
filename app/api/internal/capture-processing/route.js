@@ -1,3 +1,4 @@
+import { sellerMarket } from '@/lib/readySales.mjs'
 import { drainNightly } from '@/lib/nightlyQueue.mjs'
 import { combineCaptures, activeSingle } from '@/lib/combineCaptures.js'
 import { timingSafeEqual } from 'node:crypto'
@@ -39,9 +40,11 @@ export async function GET(request) {
     const results = {}
     results.photos = await drainNightly(() => prepareNextCapture(db, captures), started + 445_000)
     await prepareRecognitionQueue(db)
-    results.recognition = await drainNightly(() => recognizeNextCapture(db, activeSingle), started + 625_000)
+    let market
+    const getMarket = () => market ??= sellerMarket(db)
+    results.recognition = await drainNightly(() => recognizeNextCapture(db, activeSingle, getMarket), started + 625_000)
     if (Date.now() < started + 695_000) {
-      try { results.priceChecks = await priceCorrectedCaptures(db) }
+      try { results.priceChecks = await priceCorrectedCaptures(db, undefined, getMarket) }
       catch (err) { console.error('Corrected capture pricing will retry', err.name) }
     }
     if (Date.now() < started + 750_000) {

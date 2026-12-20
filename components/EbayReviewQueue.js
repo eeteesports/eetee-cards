@@ -218,8 +218,19 @@ function ReadyRow({item,terms,selected,disabled,update,toggle,open,error}) {
    </label>}
    <div className={styles.badges}>{item.badges.map(b=><span key={b.label} title={b.title} data-badge={b.label}>{b.label}{b.detail?' '+b.detail:''}</span>)}</div>
    {finish&&<div className={styles.parallel}><span>Parallel</span> {finish}</div>}
-   {!lot&&item.priceBasis&&<div className={styles.basis}>{money(item.suggestedPrice)} suggested · {item.priceBasis}</div>}
-   {fixed&&!terms.bin&&item.priceNote&&<small>{item.priceNote}</small>}
+   <div className={styles.basis}>
+    {item.suggestedPrice!=null&&<b>{money(item.suggestedPrice)} suggested{item.priceSource?' from '+item.priceSource:''}{lot?' individually':''}</b>}
+    {item.priceBasis&&<div>{item.priceBasis}</div>}
+    {item.priceNote&&<div>{item.priceNote}</div>}
+    {item.soldSearch&&<div className={styles.comps}>
+     <a href={item.soldSearch} target="_blank" rel="noreferrer">Search eBay sold</a>
+     <a href={item.activeSearch} target="_blank" rel="noreferrer">Active listings</a>
+     {item.priceLinks?.length>0&&<details>
+      <summary>Examples</summary>
+      {item.priceLinks.map(link=><a key={link.url} href={link.url} target="_blank" rel="noreferrer" title={link.title}>{link.label}</a>)}
+     </details>}
+    </div>}
+   </div>
    {item.listingTerms&&!lot&&<small>Saved draft</small>}
    {item.matches?.length>0&&<p className={styles.error}>Existing eBay listing · Confirm a separate copy in Review decisions.</p>}
    {item.feedback&&!item.matches?.length&&<p className={styles.error}>{item.feedback}</p>}

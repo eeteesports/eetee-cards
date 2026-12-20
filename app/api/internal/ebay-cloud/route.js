@@ -1,3 +1,4 @@
+import { soldUnitUSD } from '@/lib/readySales.mjs'
 import { soldMembers } from '@/lib/quantityListing.mjs'
 import { createHash, timingSafeEqual, verify } from 'node:crypto'
 import { getServerSession } from 'next-auth'
@@ -169,7 +170,7 @@ async function run({shadow, eventOrder}) {
             status=order.orderPaymentStatus==='FULLY_REFUNDED'?'fully refunded':'payment exception'
           }
         }
-        lines.push({lineId:line.lineItemId,title:line.title,item:line.legacyItemId,quantity:line.quantity,status,copyCount,
+        lines.push({soldUnitUSD:soldUnitUSD(order,line),lineId:line.lineItemId,title:line.title,item:line.legacyItemId,quantity:line.quantity,status,copyCount,
           inventoryPending:old?.inventoryPending || 0})
       }
       const total=order.pricingSummary?.total

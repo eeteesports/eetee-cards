@@ -119,6 +119,17 @@ test('Flags → Ready → Inventory, storefront or eBay preserves title, scope a
   return {cardId,kind,price:kind==='site'?12.49:null,title,confirmed:true,revision:d.draft.revision,
    sourceRevision:d.sourceRevision,decisionRevision:d.card.decision?.revision||0}
  }
+ // A saved owner price and the default raw condition must not hide research.
+ const fixture=await loadListing(ids.price,'ebay')
+ const draft={...fixture.draft.data,title,format:'fixed',price:8.99,priceSource:'Your edited asking price',
+  conditionDescriptors:[{name:'40001',value:'400010'}]}
+ await db.execute({sql:"INSERT INTO marketplace_listing_drafts VALUES('market',?,'ebay',?,'draft',1,'test',NULL,NULL,?)",
+  args:[ids.price,JSON.stringify(draft),Date.now()]})
+ const saved=(await ebayQueue()).cards.find(c=>c.id===ids.price)
+ assert.equal(saved.price,8.99)
+ assert.equal(saved.suggestedPrice,5.49)
+ assert.match(saved.priceBasis,/3 active asking prices/)
+ await db.execute("DELETE FROM marketplace_listing_drafts WHERE id='market'")
  const locked=await local('hold',ids.locked)
  await db.execute({sql:"INSERT INTO storefront_copy_locks VALUES(?,'other','held')",args:[ids.locked]})
  await assert.rejects(decideListing(locked))
