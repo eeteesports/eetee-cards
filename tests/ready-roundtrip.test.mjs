@@ -111,8 +111,12 @@ test('Flags → Ready → Inventory, storefront or eBay preserves title, scope a
  assert.match(priced.priceBasis,/3 active asking prices/)
  assert.ok(before.cards.every(c=>c.title.length<=80&&c.memorabilia&&c.autograph))
  const old=await editableCard(ids.flag)
- await saveEditedCard(ids.flag,{metadata:old.metadata,changedFields:['parallel'],revision:old.revision})
- assert.ok((await ebayQueue()).cards.some(c=>c.id===ids.flag))
+ await saveEditedCard(ids.flag,{metadata:{...old.metadata,jerseyNumber:'1'},changedFields:['parallel','jerseyNumber'],revision:old.revision})
+ const changedTitle=(await ebayQueue()).cards.find(c=>c.id===ids.flag).title
+ assert.match(changedTitle,/01\/25 Jersey Match/)
+ const edited=(await loadListing(ids.flag,'ebay')).draft.data
+ assert.equal(edited.title,changedTitle)
+ assert.match(edited.description,/01\/25 Jersey Match First on Print/)
  const title='Jared Goff COLOR MATCH & FIRST ON PRINT'
  const local=async(kind,cardId=ids[kind])=>{
   const d=await loadListing(cardId,'ebay')

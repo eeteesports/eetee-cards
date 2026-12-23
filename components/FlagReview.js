@@ -9,7 +9,7 @@ import styles from './WorkflowQueues.module.css'
 
 const finishes=finishIndex(catalog)
 const extraFields=['parallel','player','number','teams','year','brand','set','sport','family',
-  'serial','printRun','rookie','autograph','memorabilia','graded','condition','league']
+  'serial','printRun','jerseyNumber','rookie','autograph','memorabilia','graded','condition','league']
 
 function Parallel({values,change}) {
  const entry=finishList(finishes,values)
@@ -64,7 +64,7 @@ export function Field({name,values,change}) {
   <select {...props}><option value="">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select>
  </label>
  return <label>{labels[name]}
-  <input {...props} maxLength={180} inputMode={['serial','printRun'].includes(name)?'numeric':'text'}
+  <input {...props} maxLength={180} inputMode={['serial','printRun','jerseyNumber'].includes(name)?'numeric':'text'}
     placeholder={({teams:'Team name',family:'If applicable',serial:'e.g. 07', printRun:'e.g. 99',year:'2025-26'})[name]}/>
  </label>
 }
@@ -123,6 +123,7 @@ function ReviewForm({item,onSaved}) {
  if(isFrozenFractor(values.parallel)) {
   for(const key of ['serial','printRun'])if(!primary.includes(key))primary.push(key)
  }
+ if(values.serial && !isFrozenFractor(values.parallel))primary.push('jerseyNumber')
  if(values.graded==='yes')primary.push('grader','grade')
  const extras=extraFields.filter(name=>!primary.includes(name))
  function edit(patch) {
@@ -131,6 +132,7 @@ function ReviewForm({item,onSaved}) {
  }
  function change(key,value) {
   const next={...values,[key]:value}
+  if(key==='player')next.jerseyNumber=''
   // If the owner changes the release, require a new finish decision instead
   // of carrying one release's selection into another.
   if(['brand','set','year','sport'].includes(key) && finishList(finishes,next)!==finishList(finishes,values)) next.parallel=''

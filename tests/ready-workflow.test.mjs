@@ -11,8 +11,8 @@ import {listingState} from '../lib/inventoryLookup.mjs'
 
 const card={year:'2025',brand:'Topps',set:'Topps Chrome',player:'Jared Goff',sport:'Football',number:'#221',family:'Base',parallel:'Touchdown Refractor'}
 test('Ready presents a full name and only applicable copy attributes',()=>{
- assert.equal(readyTitle(card),'2025 Topps Chrome Touchdown Refractor Jared Goff #221')
- assert.equal(readyTitle({...card,brand:'Topps Chrome',set:'Chrome',family:'Power Players',parallel:'Base'}),'2025 Topps Chrome Power Players Jared Goff #221')
+ assert.equal(readyTitle(card),'2025 Topps Chrome Jared Goff Touchdown Refractor #221')
+ assert.equal(readyTitle({...card,brand:'Topps Chrome',set:'Chrome',family:'Power Players',parallel:'Base'}),'2025 Topps Chrome Jared Goff Power Players #221')
  for(const value of ['Base','Base / no parallel',null,'None','N/A']) assert.equal(parallelLabel(value),'')
  assert.deepEqual(readyBadges(readyFacts({autograph:false,autographed:true,memorabilia:null,relic:true})),[])
  const badges=readyBadges({...readyFacts({rookie:true,autographed:true,relic:true,grade:'10',grader:'PSA',graded:true,printRun:25}),serial:'04'})
