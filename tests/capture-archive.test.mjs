@@ -190,3 +190,41 @@ test('one nightly import handles several finished batches without rechecking emp
  assert.equal((await db.execute('SELECT COUNT(*) n FROM capture_preparation_jobs')).rows[0].n,3)
  assert.equal(await store.drain(),0)
 })
+
+test('finish processes only the new session and does not charge for replays',async t=>{
+ const {db,files}=fixture(t),store=captureStore(db,files)
+ // Next bundles JSON references. Native Node requires a JSON import attribute.
+ const {registerHooks}=await import('node:module')
+ const hook=registerHooks({resolve(spec,context,next){
+  const result=next(spec,context)
+  return spec.endsWith('.json')?{...result,importAttributes:{type:'json'}}:result
+ }})
+ t.after(()=>hook.deregister())
+ const {processFinishedCapture}=await import('../lib/finishedCapture.mjs')
+ const bytes=await sharp({create:{width:550,height:650,channels:3,background:'white'}}).jpeg().toBuffer()
+ const local=new Map(),sessions=[]
+ const io={api:(action,data)=>store[action](data),get:key=>local.get(key),progress:()=>{}}
+ const photo=()=>{
+  const id=randomUUID()
+  local.set('asset:'+id,{blob:new Blob([bytes])})
+  return {id,bytes:bytes.length,sha256:hash(bytes),mime:'image/jpeg',capturedAt:78}
+ }
+ for(let i=0;i<2;i++){
+  let s={id:randomUUID(),name:'Finish test',hints:'',cards:[{id:randomUUID(),front:photo(),back:photo()}]}
+  await store.create(s)
+  while(nextPhoto(s.cards))s=applyReceipt(s,await sendPhoto(s.id,nextPhoto(s.cards),io))
+  await confirmBatch(s,io)
+  sessions.push(s)
+ }
+ // Simulate exact legacy captures. They must be linked without a vision call.
+ await db.execute('CREATE TABLE inventory_lookup_copies(copy_id TEXT PRIMARY KEY)')
+ for(const s of sessions)await db.execute({sql:'INSERT INTO inventory_lookup_copies VALUES(?)',args:['ipad24-'+s.cards[0].id]})
+ await store.drain(prepareSpeech,Date.now()+60000,sessions[0].id)
+ const run=()=>processFinishedCapture(db,store,sessions[1].id,assert.fail)
+ assert.deepEqual(await run(),{photos:{prepared:1},recognition:{existing:1}})
+ await confirmBatch(sessions[1],io)
+ assert.deepEqual(await run(),{photos:{},recognition:{}})
+ const rows=(await db.execute('SELECT session_id,status FROM capture_preparation_jobs')).rows
+ assert.equal(rows.find(x=>x.session_id===sessions[0].id).status,'queued')
+ assert.equal((await db.execute('SELECT count(*) n FROM capture_intake_receipts')).rows[0].n,1)
+})

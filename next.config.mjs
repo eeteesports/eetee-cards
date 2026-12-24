@@ -1,15 +1,18 @@
 import { SITE_CLOSED } from './lib/maintenanceMode.js'
 
+const speechFiles = [
+  './scripts/read-capture-speech.mjs',
+  './.capture-speech/tiny.bin',
+  './node_modules/@ffmpeg-installer/linux-x64/ffmpeg',
+  './node_modules/@fugood/node-whisper-wasm/**/*'
+]
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   experimental: {
     outputFileTracingIncludes: {
-      '/api/internal/capture-processing': [
-        './scripts/read-capture-speech.mjs',
-        './.capture-speech/tiny.bin',
-        './node_modules/@ffmpeg-installer/linux-x64/ffmpeg',
-        './node_modules/@fugood/node-whisper-wasm/**/*'
-      ]
+      '/api/internal/capture-processing': speechFiles,
+      '/api/admin/capture': speechFiles
     }
   },
   images: {

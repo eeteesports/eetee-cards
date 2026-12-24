@@ -72,7 +72,7 @@ function Batch({batch}) {
      {new Date(batch.createdAt).toLocaleDateString()}
     </time>
    </header>
-   {batch.queued && <p role="status">All {batch.imagesReceived} photos verified in private storage. Processing runs overnight.</p>}
+   {batch.queued && <p role="status">All {batch.imagesReceived} photos verified in private storage. Waiting for handoff. Unfinished work resumes overnight.</p>}
    {batch.captureOpen ? <p>{batch.imagesReceived} images received <span className={styles.note}>· Capture open</span></p> : (
     <>
      {batch.hasVoice&&<div className={styles.actions}><button aria-expanded={voiceOpen} onClick={()=>setVoiceOpen(!voiceOpen)}>{voiceOpen?'Hide voice hints':'View voice hints'}</button></div>}
@@ -201,7 +201,7 @@ export default function CaptureWorkflowQueue({mode, batch = ''}) {
   <section className={styles.page}>
    <header className={styles.heading}>
     <div><h1>{flagged ? 'Flagged' : 'Processing'}</h1>
-     <p>{flagged ? 'Check the photos, confirm or correct the highlighted details, then save.' : 'Finished batches are processed overnight. Select Refresh to see the latest results.'}</p>
+     <p>{flagged ? 'Check the photos, confirm or correct the highlighted details, then save.' : 'Processing starts after upload. Select Refresh to see the latest results.'}</p>
     </div>
     <div className={styles.actions}>
      <Link href={flagged ? '/admin/ready' : '/admin/capture'}>{flagged ? 'Go to Ready' : 'Capture cards'}</Link>

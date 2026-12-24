@@ -525,7 +525,7 @@ export default function CaptureDesk(){
  return <section className={styles.desk}><header className={styles.heading}><div><h1>Capture</h1><p>Start a batch with your scanner, camera, or existing photos.</p></div><div className={styles.headingLinks} id="recent-batches"><a href="/admin/processing">View batch processing</a></div></header>
  {pending.length>0&&<section className={styles.uploadQueue} aria-label="Background uploads">
   <strong>{pending.length} {pending.length===1?'batch':'batches'} waiting for cloud receipt</strong>
-  <p>Keep Capture open while uploading. Received batches are processed overnight.</p>
+  <p>Keep Capture open while uploading. Processing starts when the upload finishes.</p>
   <button type="button" onClick={()=>{retryQueue.current.clear();runQueue()}}>Retry pending batches</button>
   {pending.map(d=>{
    const n=d.cards.reduce((total,c)=>total+Number(!!c.front.received)+Number(!!c.back.received),0)
